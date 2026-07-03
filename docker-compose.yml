@@ -1,0 +1,50 @@
+services:
+  api:
+    build: .
+    container_name: qa-bot-api
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://qa_bot:qa_bot@postgres:5432/qa_bot
+      BACKEND_BASE_URL: http://api:8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["api"]
+
+  telegram-bot:
+    build: .
+    container_name: qa-bot-telegram
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://qa_bot:qa_bot@postgres:5432/qa_bot
+      BACKEND_BASE_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_started
+    command: ["bot"]
+    profiles:
+      - bot
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: qa-bot-postgres
+    environment:
+      POSTGRES_DB: qa_bot
+      POSTGRES_USER: qa_bot
+      POSTGRES_PASSWORD: qa_bot
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qa_bot -d qa_bot"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres_data:

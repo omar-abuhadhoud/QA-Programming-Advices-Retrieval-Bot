@@ -1,11 +1,17 @@
 from datetime import datetime, timezone
 
-from fastapi import Depends, FastAPI, HTTPException
+from hmac import compare_digest
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import UserQuestion
+from app.core.config import settings
+from app.db.models import UserQuestion, Video
 from app.db.session import get_db
 from app.schemas import (
+    AdminVideoResponse,
     AskQuestionRequest,
     AskQuestionResponse,
     FeedbackRequest,
@@ -19,11 +25,20 @@ from app.schemas import (
 from app.services.feedback import save_question_feedback
 from app.services.ingestion import VideoAlreadyIngestedError, VideoNotIngestedError, ingest_video_url, update_video_url
 from app.services.query_guard import check_query_before_retrieval, low_confidence_message
+from app.services.rate_limit import RateLimitExceededError, check_ask_rate_limit
 from app.services.retrieval import retrieve_intervals, save_retrieval_results
 from app.services.text import seconds_to_timestamp
 from app.services.users import get_or_create_user
 
 app = FastAPI(title="YouTube Live QA Bot API", version="0.1.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -31,8 +46,25 @@ def health() -> HealthResponse:
     return HealthResponse(status="ok", time=datetime.now(timezone.utc))
 
 
-@app.post("/questions/ask", response_model=AskQuestionResponse)
+def require_api_key(x_api_key: str = Header(default="")) -> None:
+    if not settings.api_key:
+        raise HTTPException(status_code=500, detail="API_KEY is not configured")
+
+    if not x_api_key or not compare_digest(x_api_key, settings.api_key):
+        raise HTTPException(status_code=401, detail="Invalid API key")
+
+
+@app.post("/questions/ask", response_model=AskQuestionResponse, dependencies=[Depends(require_api_key)])
 def ask_question(payload: AskQuestionRequest, db: Session = Depends(get_db)) -> AskQuestionResponse:
+    try:
+        check_ask_rate_limit(db, payload.user)
+    except RateLimitExceededError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
+
     user = get_or_create_user(db, payload.user)
     guard = check_query_before_retrieval(payload.question)
     if not guard.should_retrieve:
@@ -72,7 +104,11 @@ def ask_question(payload: AskQuestionRequest, db: Session = Depends(get_db)) -> 
     )
 
 
-@app.post("/questions/{user_question_id}/feedback", response_model=QuestionFeedbackResponse)
+@app.post(
+    "/questions/{user_question_id}/feedback",
+    response_model=QuestionFeedbackResponse,
+    dependencies=[Depends(require_api_key)],
+)
 def submit_question_feedback(
     user_question_id: int, payload: FeedbackRequest, db: Session = Depends(get_db)
 ) -> QuestionFeedbackResponse:
@@ -90,8 +126,25 @@ def submit_question_feedback(
     )
 
 
-@app.post("/ingestion/videos", response_model=IngestVideoResponse)
-async def ingest_video_descriptions(payload: IngestVideoRequest, db: Session = Depends(get_db)) -> IngestVideoResponse:
+@app.get("/admin/ingestion/videos", response_model=list[AdminVideoResponse])
+def list_admin_ingested_videos(db: Session = Depends(get_db)) -> list[AdminVideoResponse]:
+    videos = db.scalars(select(Video).order_by(Video.created_at.desc(), Video.id.desc())).all()
+    return [
+        AdminVideoResponse(
+            id=video.id,
+            youtube_video_id=video.youtube_video_id,
+            url=video.url,
+            title=video.title,
+            ingested_at=video.created_at,
+        )
+        for video in videos
+    ]
+
+
+@app.post("/admin/ingestion/videos", response_model=IngestVideoResponse)
+async def admin_ingest_video_descriptions(
+    payload: IngestVideoRequest, db: Session = Depends(get_db)
+) -> IngestVideoResponse:
     try:
         ingested = await ingest_video_url(db, payload.video_url)
     except VideoAlreadyIngestedError as exc:
@@ -112,8 +165,10 @@ async def ingest_video_descriptions(payload: IngestVideoRequest, db: Session = D
     )
 
 
-@app.put("/ingestion/videos", response_model=IngestVideoResponse)
-async def update_video_descriptions(payload: IngestVideoRequest, db: Session = Depends(get_db)) -> IngestVideoResponse:
+@app.put("/admin/ingestion/videos", response_model=IngestVideoResponse)
+async def admin_update_video_descriptions(
+    payload: IngestVideoRequest, db: Session = Depends(get_db)
+) -> IngestVideoResponse:
     try:
         updated = await update_video_url(db, payload.video_url)
     except VideoNotIngestedError as exc:

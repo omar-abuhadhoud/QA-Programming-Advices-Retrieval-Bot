@@ -69,6 +69,14 @@ class IngestVideoResponse(BaseModel):
     video: IngestedVideoResponse
 
 
+class AdminVideoResponse(BaseModel):
+    id: int
+    youtube_video_id: str
+    url: str
+    title: str
+    ingested_at: datetime
+
+
 class HealthResponse(BaseModel):
     status: str
     time: datetime

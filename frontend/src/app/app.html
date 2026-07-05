@@ -1,0 +1,102 @@
+<main class="admin-shell">
+  <section class="toolbar">
+    <div>
+      <p class="eyebrow">QA Bot Admin</p>
+      <h1>YouTube ingestion</h1>
+    </div>
+    <a class="health-link" href="http://localhost:8000/health" target="_blank" rel="noreferrer">API health</a>
+  </section>
+
+  <section class="workbench">
+    <form class="ingest-form" [formGroup]="form" (ngSubmit)="submit()">
+      <div class="field-stack">
+        <label for="video-url">YouTube video URL</label>
+        <input
+          id="video-url"
+          type="url"
+          formControlName="videoUrl"
+          placeholder="https://www.youtube.com/watch?v=..."
+          autocomplete="off"
+        >
+
+        @if (form.controls.videoUrl.invalid && form.controls.videoUrl.touched) {
+          <p class="field-error">Enter a full YouTube URL starting with http or https.</p>
+        }
+      </div>
+
+      <button type="submit" [disabled]="isSubmitting()" (click)="logSubmitClick()">{{ submitLabel() }}</button>
+    </form>
+
+    @if (errorMessage()) {
+      <div class="status status-error" role="alert">{{ errorMessage() }}</div>
+    }
+
+    @if (ingestedVideo(); as video) {
+      <div class="result-panel" role="status">
+        <div>
+          <p class="eyebrow">Ingested</p>
+          <h2>{{ video.title }}</h2>
+          <a href="{{ video.url }}" target="_blank" rel="noreferrer">{{ video.youtube_video_id }}</a>
+        </div>
+
+        <dl class="metrics">
+          <div>
+            <dt>Imported</dt>
+            <dd>{{ video.intervals_imported }}</dd>
+          </div>
+          <div>
+            <dt>Updated</dt>
+            <dd>{{ video.intervals_updated }}</dd>
+          </div>
+          <div>
+            <dt>Removed</dt>
+            <dd>{{ video.intervals_removed }}</dd>
+          </div>
+          <div>
+            <dt>Unchanged</dt>
+            <dd>{{ video.intervals_unchanged }}</dd>
+          </div>
+        </dl>
+      </div>
+    }
+
+    <section class="video-list" aria-labelledby="ingested-videos-title">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Library</p>
+          <h2 id="ingested-videos-title">Ingested videos</h2>
+        </div>
+        <button type="button" class="secondary-button" [disabled]="isLoadingVideos()" (click)="loadVideos()">
+          {{ isLoadingVideos() ? 'Loading...' : 'Refresh' }}
+        </button>
+      </div>
+
+      @if (videos().length) {
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Title</th>
+                <th>YouTube ID</th>
+                <th>Ingested</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (video of videos(); track video.id) {
+                <tr>
+                  <td>{{ video.id }}</td>
+                  <td><a href="{{ video.url }}" target="_blank" rel="noreferrer">{{ video.title }}</a></td>
+                  <td>{{ video.youtube_video_id }}</td>
+                  <td>{{ video.ingested_at }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="empty-state">No videos have been ingested yet.</p>
+      }
+    </section>
+  </section>
+</main>

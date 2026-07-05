@@ -1,4 +1,7 @@
 import html
+import time
+from collections import defaultdict, deque
+from typing import Deque
 
 import httpx
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -7,6 +10,16 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 
 from app.core.config import settings
 from app.schemas import UserIdentity
+
+RATE_LIMIT_WINDOW_SECONDS = 60 * 60
+GLOBAL_LIMIT_MESSAGE = "الخدمة مشغولة الآن بسبب كثرة الطلبات. حاول مرة أخرى بعد قليل."
+
+user_question_times: dict[str, Deque[float]] = defaultdict(deque)
+global_question_times: Deque[float] = deque()
+
+
+def api_headers() -> dict[str, str]:
+    return {"X-API-Key": settings.api_key} if settings.api_key else {}
 
 
 def telegram_identity(update: Update) -> UserIdentity:
@@ -36,11 +49,21 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
 
     identity = telegram_identity(update)
+    limit_message = check_telegram_rate_limit(identity)
+    if limit_message is not None:
+        await update.message.reply_text(limit_message)
+        return
+
     async with httpx.AsyncClient(timeout=60) as client:
         response = await client.post(
             f"{settings.backend_base_url}/questions/ask",
+            headers=api_headers(),
             json={"user": identity.model_dump(), "question": update.message.text, "limit": settings.retrieval_limit},
         )
+        if response.status_code == 429:
+            await update.message.reply_text(rate_limit_message_from_backend(response))
+            return
+
         response.raise_for_status()
         payload = response.json()
 
@@ -89,6 +112,7 @@ async def handle_feedback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     async with httpx.AsyncClient(timeout=30) as client:
         response = await client.post(
             f"{settings.backend_base_url}/questions/{user_question_id}/feedback",
+            headers=api_headers(),
             json={"user": identity.model_dump(), "score": int(score)},
         )
         response.raise_for_status()
@@ -99,6 +123,45 @@ async def ignore_keyboard_label(update: Update, context: ContextTypes.DEFAULT_TY
     query = update.callback_query
     if query is not None:
         await query.answer()
+
+
+def check_telegram_rate_limit(identity: UserIdentity) -> str | None:
+    now = time.monotonic()
+    user_key = f"{identity.source}:{identity.external_user_id}"
+
+    _prune_old_events(user_question_times[user_key], now)
+    _prune_old_events(global_question_times, now)
+
+    if len(user_question_times[user_key]) >= settings.ask_user_rate_limit_per_hour:
+        return user_limit_message()
+
+    if len(global_question_times) >= settings.ask_global_rate_limit_per_hour:
+        return GLOBAL_LIMIT_MESSAGE
+
+    user_question_times[user_key].append(now)
+    global_question_times.append(now)
+    return None
+
+
+def _prune_old_events(events: Deque[float], now: float) -> None:
+    window_start = now - RATE_LIMIT_WINDOW_SECONDS
+    while events and events[0] < window_start:
+        events.popleft()
+
+
+def rate_limit_message_from_backend(response: httpx.Response) -> str:
+    try:
+        retry_after = int(response.headers.get("Retry-After", "0"))
+    except ValueError:
+        retry_after = 0
+
+    if retry_after >= RATE_LIMIT_WINDOW_SECONDS // 2:
+        return user_limit_message()
+    return GLOBAL_LIMIT_MESSAGE
+
+
+def user_limit_message() -> str:
+    return "لقد وصلت إلى الحد المسموح من الأسئلة حاليا. حاول مرة أخرى لاحقا."
 
 
 def main() -> None:

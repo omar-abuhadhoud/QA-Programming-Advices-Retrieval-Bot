@@ -29,6 +29,18 @@ services:
     profiles:
       - bot
 
+  admin-ui:
+    build:
+      context: ./frontend
+    container_name: qa-bot-admin-ui
+    ports:
+      - "4200:80"
+    depends_on:
+      api:
+        condition: service_started
+    profiles:
+      - admin
+
   postgres:
     image: pgvector/pgvector:pg16
     container_name: qa-bot-postgres

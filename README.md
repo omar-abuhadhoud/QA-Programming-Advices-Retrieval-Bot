@@ -34,6 +34,14 @@ FastAPI backend plus Telegram adapter for level-one hybrid retrieval over indexe
    docker compose --profile bot up --build
    ```
 
+4. To run the admin UI container:
+
+   ```powershell
+   docker compose --profile admin up --build
+   ```
+
+   The admin UI will run at `http://localhost:4200` and proxy API calls to the FastAPI service.
+
 ### Local Python Setup
 
 1. Start PostgreSQL:
@@ -66,16 +74,44 @@ FastAPI backend plus Telegram adapter for level-one hybrid retrieval over indexe
    .\.venv\Scripts\python.exe -m app.telegram_bot
    ```
 
+### Local Admin UI Setup
+
+1. Install Node.js 20 or newer.
+
+2. Install frontend dependencies:
+
+   ```powershell
+   cd frontend
+   npm install
+   ```
+
+   Frontend packages, Angular tooling, and npm cache stay inside the `frontend` folder.
+
+3. Run the Angular dev server:
+
+   ```powershell
+   npm start
+   ```
+
+   The admin UI will run at `http://localhost:4200`.
+
 ## Useful Environment Values
 
 - `EMBEDDING_PROVIDER=qwen` uses `Qwen/Qwen3-Embedding-0.6B`.
 - `EMBEDDING_PROVIDER=fake` avoids model downloads for quick tests and development.
-- `YOUTUBE_API_KEY` is required for `POST /ingestion/videos`.
+- `YOUTUBE_API_KEY` is required for `POST /admin/ingestion/videos`.
+- `API_KEY` is used for server-to-server backend calls such as the Telegram adapter and should be sent as `X-API-Key`.
 - `TELEGRAM_BOT_TOKEN` is required for the Telegram adapter.
+- `ASK_USER_RATE_LIMIT_PER_HOUR` limits `POST /questions/ask` per user identity, default `20`.
+- `ASK_GLOBAL_RATE_LIMIT_PER_HOUR` limits total `POST /questions/ask` calls, default `1000`.
+
+The Angular admin UI does not send backend secrets. Before exposing the admin UI outside local development, protect it with real authentication or hosting-level access control.
 
 ## API
 
 - `GET /health`
 - `POST /questions/ask`
 - `POST /results/{result_id}/feedback`
-- `POST /ingestion/videos`
+- `GET /admin/ingestion/videos`
+- `POST /admin/ingestion/videos`
+- `PUT /admin/ingestion/videos`

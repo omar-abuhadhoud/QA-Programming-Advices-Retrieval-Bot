@@ -5,9 +5,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://qa_bot:qa_bot@localhost:5432/qa_bot"
-    embedding_provider: str = "qwen"
-    embedding_model_name: str = "Qwen/Qwen3-Embedding-0.6B"
-    embedding_dim: int = 1024
+    embedding_provider: str = "openrouter"
+    embedding_model_name: str = "qwen/qwen3-embedding-8b"
+    embedding_dim: int = 4096
     openrouter_api_key: str = ""
     youtube_api_key: str = ""
     telegram_bot_token: str = ""

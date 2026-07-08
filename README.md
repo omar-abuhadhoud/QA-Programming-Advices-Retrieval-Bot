@@ -7,7 +7,7 @@ FastAPI backend plus Telegram adapter for level-one hybrid retrieval over indexe
 - FastAPI backend
 - PostgreSQL with `pgvector` and `pg_trgm`
 - SQLAlchemy + Alembic
-- Qwen3-Embedding-0.6B by default
+- OpenRouter embeddings by default
 - Telegram bot as a thin client over the backend API
 
 ## Setup
@@ -97,8 +97,8 @@ FastAPI backend plus Telegram adapter for level-one hybrid retrieval over indexe
 
 ## Useful Environment Values
 
-- `EMBEDDING_PROVIDER=qwen` uses `Qwen/Qwen3-Embedding-0.6B`.
-- `EMBEDDING_PROVIDER=fake` avoids model downloads for quick tests and development.
+- `EMBEDDING_PROVIDER=openrouter` uses the configured OpenRouter embedding model.
+- `EMBEDDING_PROVIDER=fake` uses deterministic local vectors for quick tests and development.
 - `YOUTUBE_API_KEY` is required for `POST /admin/ingestion/videos`.
 - `API_KEY` is used for server-to-server backend calls such as the Telegram adapter and should be sent as `X-API-Key`.
 - `TELEGRAM_BOT_TOKEN` is required for the Telegram adapter.

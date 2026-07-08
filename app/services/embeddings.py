@@ -16,7 +16,6 @@ class EmbeddingService:
         self.dimension = dimension
         self.openrouter_api_key = openrouter_api_key
         self._client = httpx.Client(timeout=60)
-        self._model = None
 
     def embed_query(self, text: str) -> list[float]:
         return self.embed_queries([text])[0]
@@ -25,12 +24,12 @@ class EmbeddingService:
         return self.embed_passages([text])[0]
 
     def embed_queries(self, texts: list[str]) -> list[list[float]]:
-        return self._embed_many(texts, input_type="search_query")
+        return self._embed_many(texts)
 
     def embed_passages(self, texts: list[str]) -> list[list[float]]:
-        return self._embed_many(texts, input_type="search_document")
+        return self._embed_many(texts)
 
-    def _embed_many(self, texts: list[str], input_type: str) -> list[list[float]]:
+    def _embed_many(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
 
@@ -38,18 +37,13 @@ class EmbeddingService:
             return [self._fake_embedding(text) for text in texts]
 
         if self.provider == "openrouter":
-            return self._openrouter_embeddings(texts, input_type)
+            return self._openrouter_embeddings(texts)
 
-        if self._model is None:
-            from sentence_transformers import SentenceTransformer
+        raise RuntimeError(
+            f"Unsupported embedding provider '{self.provider}'. Use 'openrouter' or 'fake'."
+        )
 
-            self._model = SentenceTransformer(self.model_name, trust_remote_code=True)
-
-        prefix = "query" if input_type == "search_query" else "passage"
-        vectors = self._model.encode([f"{prefix}: {text}" for text in texts], normalize_embeddings=True)
-        return [self._validate_dimension([float(value) for value in vector.tolist()]) for vector in vectors]
-
-    def _openrouter_embeddings(self, texts: list[str], input_type: str) -> list[list[float]]:
+    def _openrouter_embeddings(self, texts: list[str]) -> list[list[float]]:
         if not self.openrouter_api_key:
             raise RuntimeError("OPENROUTER_API_KEY is required for OpenRouter embeddings")
 

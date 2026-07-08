@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
-
 from hmac import compare_digest
+import logging
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,11 +24,21 @@ from app.schemas import (
 )
 from app.services.feedback import save_question_feedback
 from app.services.ingestion import VideoAlreadyIngestedError, VideoNotIngestedError, ingest_video_url, update_video_url
-from app.services.query_guard import check_query_before_retrieval, low_confidence_message
+from app.services.llm_classifier import RELATED_LABEL, get_llm_classifier
+from app.services.query_guard import (
+    UNRELATED_RESPONSE,
+    check_query_before_retrieval,
+    low_confidence_message,
+)
 from app.services.rate_limit import RateLimitExceededError, check_ask_rate_limit
-from app.services.retrieval import retrieve_intervals, save_retrieval_results
+from app.services.retrieval import has_indexed_question_keyword_match, retrieve_intervals, save_retrieval_results
 from app.services.text import seconds_to_timestamp
 from app.services.users import get_or_create_user
+
+logging.basicConfig(
+    level=getattr(logging, settings.log_level.upper(), logging.INFO),
+    format="%(asctime)s %(levelname)s %(name)s - %(message)s",
+)
 
 app = FastAPI(title="YouTube Live QA Bot API", version="0.1.0")
 
@@ -71,14 +81,25 @@ def ask_question(payload: AskQuestionRequest, db: Session = Depends(get_db)) -> 
         db.commit()
         return AskQuestionResponse(results=[], message=guard.message)
 
+    if not has_indexed_question_keyword_match(db, payload.question):
+        try:
+            classifier_label = get_llm_classifier().classify(payload.question)
+        except RuntimeError:
+            db.commit()
+            return AskQuestionResponse(results=[], message=UNRELATED_RESPONSE)
+        if classifier_label != RELATED_LABEL:
+            db.commit()
+            return AskQuestionResponse(results=[], message=UNRELATED_RESPONSE)
+
     user_question, ranked = retrieve_intervals(db, payload.question, payload.limit)
+    user_question.user = user
+    db.add(user_question)
+
     message = low_confidence_message(ranked)
     if message is not None:
         db.commit()
-        return AskQuestionResponse(results=[], message=message)
+        return AskQuestionResponse(user_question_id=user_question.id, results=[], message=message)
 
-    user_question.user = user
-    db.add(user_question)
     results = save_retrieval_results(db, user_question, ranked)
     db.commit()
 

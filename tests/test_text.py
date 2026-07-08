@@ -1,4 +1,10 @@
-from app.services.text import normalize_text, parse_description_intervals, parse_timestamp_to_seconds, seconds_to_timestamp
+from app.services.text import (
+    extract_meaningful_tokens,
+    normalize_text,
+    parse_description_intervals,
+    parse_timestamp_to_seconds,
+    seconds_to_timestamp,
+)
 
 
 def test_normalize_text_preserves_programming_terms() -> None:
@@ -7,6 +13,15 @@ def test_normalize_text_preserves_programming_terms() -> None:
     assert "dependency injection" in value
     assert "c#" in value
     assert "asp.net core" in value
+
+
+def test_extract_meaningful_tokens_removes_stopwords() -> None:
+    assert extract_meaningful_tokens("ما هي خارطة الويب") == ["خارطة", "الويب"]
+    assert extract_meaningful_tokens("What is Dependency Injection in C#?") == [
+        "dependency",
+        "injection",
+        "c#",
+    ]
 
 
 def test_parse_timestamp_to_seconds() -> None:

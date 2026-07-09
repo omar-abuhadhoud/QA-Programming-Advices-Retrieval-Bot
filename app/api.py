@@ -24,16 +24,12 @@ from app.schemas import (
 )
 from app.services.feedback import save_question_feedback
 from app.services.ingestion import VideoAlreadyIngestedError, VideoNotIngestedError, ingest_video_url, update_video_url
-from app.services.llm_classifier import RELATED_LABEL, get_llm_classifier
-from app.services.query_guard import (
-    UNRELATED_RESPONSE,
-    check_query_before_retrieval,
-    low_confidence_message,
-)
-from app.services.rate_limit import RateLimitExceededError, check_ask_rate_limit
-from app.services.retrieval import has_indexed_question_keyword_match, retrieve_intervals, save_retrieval_results
+from app.services.query_guard import low_confidence_message
+from app.services.retrieval import retrieve_intervals, save_retrieval_results
 from app.services.text import seconds_to_timestamp
 from app.services.users import get_or_create_user
+
+PROVIDER_UNAVAILABLE_RESPONSE = "الخدمة بطيئة حاليا بسبب مزود الذكاء الاصطناعي. حاول مرة أخرى بعد قليل."
 
 logging.basicConfig(
     level=getattr(logging, settings.log_level.upper(), logging.INFO),
@@ -66,32 +62,14 @@ def require_api_key(x_api_key: str = Header(default="")) -> None:
 
 @app.post("/questions/ask", response_model=AskQuestionResponse, dependencies=[Depends(require_api_key)])
 def ask_question(payload: AskQuestionRequest, db: Session = Depends(get_db)) -> AskQuestionResponse:
-    try:
-        check_ask_rate_limit(db, payload.user)
-    except RateLimitExceededError as exc:
-        raise HTTPException(
-            status_code=429,
-            detail=str(exc),
-            headers={"Retry-After": str(exc.retry_after_seconds)},
-        ) from exc
-
     user = get_or_create_user(db, payload.user)
-    guard = check_query_before_retrieval(payload.question)
-    if not guard.should_retrieve:
+    try:
+        user_question, ranked = retrieve_intervals(db, payload.question, payload.limit)
+    except RuntimeError:
+        logger.exception("Question retrieval failed question=%r", payload.question)
         db.commit()
-        return AskQuestionResponse(results=[], message=guard.message)
+        return AskQuestionResponse(results=[], message=PROVIDER_UNAVAILABLE_RESPONSE)
 
-    if not has_indexed_question_keyword_match(db, payload.question):
-        try:
-            classifier_label = get_llm_classifier().classify(payload.question)
-        except RuntimeError:
-            db.commit()
-            return AskQuestionResponse(results=[], message=UNRELATED_RESPONSE)
-        if classifier_label != RELATED_LABEL:
-            db.commit()
-            return AskQuestionResponse(results=[], message=UNRELATED_RESPONSE)
-
-    user_question, ranked = retrieve_intervals(db, payload.question, payload.limit)
     user_question.user = user
     db.add(user_question)
 

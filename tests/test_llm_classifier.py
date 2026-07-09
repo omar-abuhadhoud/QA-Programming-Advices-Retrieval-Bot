@@ -34,6 +34,11 @@ class FakeBadClient:
         return FakeBadResponse()
 
 
+class FakeTimeoutClient:
+    def post(self, *args, **kwargs) -> FakeResponse:
+        raise httpx.ReadTimeout("timed out")
+
+
 def test_classifier_returns_related_label() -> None:
     classifier = LLMClassifier(model_name="test-model", openrouter_api_key="test-key")
     classifier._client = FakeClient()
@@ -51,6 +56,14 @@ def test_classifier_requires_openrouter_api_key() -> None:
 def test_classifier_wraps_openrouter_status_errors() -> None:
     classifier = LLMClassifier(model_name="test-model", openrouter_api_key="test-key")
     classifier._client = FakeBadClient()
+
+    with pytest.raises(RuntimeError, match="LLM classification failed"):
+        classifier.classify("How do I center a div?")
+
+
+def test_classifier_wraps_openrouter_timeouts() -> None:
+    classifier = LLMClassifier(model_name="test-model", openrouter_api_key="test-key")
+    classifier._client = FakeTimeoutClient()
 
     with pytest.raises(RuntimeError, match="LLM classification failed"):
         classifier.classify("How do I center a div?")

@@ -49,8 +49,8 @@ class LLMClassifier:
         if not self.openrouter_api_key:
             raise RuntimeError("OPENROUTER_API_KEY is required for LLM classification")
 
-        logger.info("LLM classifier input=%r model=%s", user_input, self.model_name)
         started_at = perf_counter()
+        logger.info("LLM classifier started input=%r model=%s", user_input, self.model_name)
         try:
             response = self._client.post(
                 OPENROUTER_CHAT_COMPLETIONS_URL,
@@ -74,15 +74,21 @@ class LLMClassifier:
             content = payload["choices"][0]["message"]["content"].strip().upper()
         except httpx.HTTPStatusError as exc:
             logger.exception(
-                "LLM classification failed input=%r model=%s status_code=%s response_body=%s",
+                "LLM classification failed input=%r model=%s status_code=%s response_body=%s elapsed_ms=%.1f",
                 user_input,
                 self.model_name,
                 exc.response.status_code,
                 exc.response.text,
+                _elapsed_ms(started_at),
             )
             raise RuntimeError("LLM classification failed") from exc
         except (httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
-            logger.exception("LLM classification failed input=%r model=%s", user_input, self.model_name)
+            logger.exception(
+                "LLM classification failed input=%r model=%s elapsed_ms=%.1f",
+                user_input,
+                self.model_name,
+                _elapsed_ms(started_at),
+            )
             raise RuntimeError("LLM classification failed") from exc
 
         for char in content:
@@ -96,7 +102,7 @@ class LLMClassifier:
                     usage.get("prompt_tokens"),
                     usage.get("completion_tokens"),
                     usage.get("total_tokens"),
-                    (perf_counter() - started_at) * 1000,
+                    _elapsed_ms(started_at),
                 )
                 return char
         logger.warning(
@@ -104,7 +110,7 @@ class LLMClassifier:
             user_input,
             content,
             self.model_name,
-            (perf_counter() - started_at) * 1000,
+            _elapsed_ms(started_at),
         )
         return "G"
 
@@ -116,3 +122,7 @@ def get_llm_classifier() -> LLMClassifier:
         settings.openrouter_api_key,
         settings.llm_classifier_max_tokens,
     )
+
+
+def _elapsed_ms(started_at: float) -> float:
+    return (perf_counter() - started_at) * 1000

@@ -41,19 +41,16 @@ def has_indexed_question_keyword_match(db: Session, question: str) -> bool:
         return False
 
     tokens = extract_meaningful_tokens(normalized)
-    best_score = db.scalar(
-        select(func.max(func.similarity(QuestionInterval.question_normalized, normalized)))
-    )
+    if not tokens:
+        return False
+
     token_match_count = _count_indexed_token_matches(db, tokens)
-    score = float(best_score or 0.0)
-    similarity_match = score >= settings.indexed_question_guard_similarity_threshold
-    token_match = token_match_count >= min(settings.indexed_question_guard_min_token_matches, len(tokens) or 1)
-    is_match = similarity_match or token_match
+    required_matches = min(max(settings.indexed_question_guard_min_token_matches, 1), len(tokens))
+    is_match = token_match_count >= required_matches
     logger.info(
-        "Indexed question guard input=%r best_keyword_score=%.4f similarity_threshold=%.4f token_matches=%s tokens=%s matched=%s",
+        "Indexed question guard input=%r required_token_matches=%s token_matches=%s tokens=%s matched=%s",
         question,
-        score,
-        settings.indexed_question_guard_similarity_threshold,
+        required_matches,
         token_match_count,
         tokens,
         is_match,

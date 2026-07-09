@@ -47,19 +47,25 @@ class EmbeddingService:
         if not self.openrouter_api_key:
             raise RuntimeError("OPENROUTER_API_KEY is required for OpenRouter embeddings")
 
-        response = self._client.post(
-            OPENROUTER_EMBEDDINGS_URL,
-            headers={
-                "Authorization": f"Bearer {self.openrouter_api_key}",
-                "Content-Type": "application/json",
-                "X-OpenRouter-Title": "YouTube Live QA Bot",
-            },
-            json={
-                "model": self.model_name,
-                "input": texts,
-            },
-        )
-        response.raise_for_status()
+        try:
+            response = self._client.post(
+                OPENROUTER_EMBEDDINGS_URL,
+                headers={
+                    "Authorization": f"Bearer {self.openrouter_api_key}",
+                    "Content-Type": "application/json",
+                    "X-OpenRouter-Title": "YouTube Live QA Bot",
+                },
+                json={
+                    "model": self.model_name,
+                    "input": texts,
+                },
+            )
+            response.raise_for_status()
+        except httpx.TimeoutException as exc:
+            raise RuntimeError("Embedding provider timed out") from exc
+        except httpx.HTTPError as exc:
+            raise RuntimeError("Embedding provider request failed") from exc
+
         payload = response.json()
         data = payload.get("data") or []
         if len(data) != len(texts):

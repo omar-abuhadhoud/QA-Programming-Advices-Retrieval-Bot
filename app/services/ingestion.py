@@ -1,5 +1,7 @@
 from datetime import datetime
 from dataclasses import dataclass
+import logging
+from time import perf_counter
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -12,6 +14,7 @@ from app.services.embeddings import get_embedding_service
 from app.services.text import normalize_text, parse_description_intervals
 
 YOUTUBE_API_URL = "https://www.googleapis.com/youtube/v3/videos"
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -23,6 +26,15 @@ class IngestedVideo:
     intervals_updated: int = 0
     intervals_removed: int = 0
     intervals_unchanged: int = 0
+    fetch_elapsed_ms: float = 0.0
+    parse_elapsed_ms: float = 0.0
+    embed_elapsed_ms: float = 0.0
+    embedding_provider: str | None = None
+    embedding_model: str | None = None
+    embedding_prompt_tokens: int | None = None
+    embedding_total_tokens: int | None = None
+    embedding_cost: float | None = None
+    total_elapsed_ms: float = 0.0
 
 
 class VideoAlreadyIngestedError(RuntimeError):
@@ -35,19 +47,38 @@ class VideoNotIngestedError(RuntimeError):
 
 async def fetch_youtube_videos(video_ids: list[str]) -> list[dict]:
     if not settings.youtube_api_key:
+        logger.error("event=youtube_fetch_failed reason=missing_api_key video_count=%s", len(video_ids))
         raise RuntimeError("YOUTUBE_API_KEY is required for ingestion")
 
+    started_at = perf_counter()
     async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.get(
-            YOUTUBE_API_URL,
-            params={
-                "part": "snippet",
-                "id": ",".join(video_ids),
-                "key": settings.youtube_api_key,
-            },
+        try:
+            response = await client.get(
+                YOUTUBE_API_URL,
+                params={
+                    "part": "snippet",
+                    "id": ",".join(video_ids),
+                    "key": settings.youtube_api_key,
+                },
+            )
+            response.raise_for_status()
+        except httpx.HTTPError:
+            logger.exception(
+                "event=youtube_fetch_failed video_count=%s video_ids=%s elapsed_ms=%.2f",
+                len(video_ids),
+                video_ids,
+                _elapsed_ms(started_at),
+            )
+            raise
+
+        items = response.json().get("items", [])
+        logger.info(
+            "event=youtube_fetch_finished video_count=%s returned_count=%s elapsed_ms=%.2f",
+            len(video_ids),
+            len(items),
+            _elapsed_ms(started_at),
         )
-        response.raise_for_status()
-        return response.json().get("items", [])
+        return items
 
 
 async def fetch_youtube_video(video_id: str) -> dict:
@@ -58,39 +89,58 @@ async def fetch_youtube_video(video_id: str) -> dict:
 
 
 async def ingest_video_url(db: Session, video_url: str) -> IngestedVideo:
+    started_at = perf_counter()
     youtube_video_id = extract_youtube_video_id(video_url)
     canonical_url = canonical_youtube_video_url(youtube_video_id)
     if db.scalar(select(Video.id).where(Video.youtube_video_id == youtube_video_id)) is not None:
         raise VideoAlreadyIngestedError(f"Video already ingested: {youtube_video_id}")
 
+    fetch_started_at = perf_counter()
     item = await fetch_youtube_video(youtube_video_id)
     ingested = _ingest_video_item(db, item, canonical_url)
+    ingested.fetch_elapsed_ms = _elapsed_ms(fetch_started_at)
+    ingested.total_elapsed_ms = _elapsed_ms(started_at)
     db.commit()
+    _log_ingestion_summary("ingest", ingested)
     return ingested
 
 
 async def update_video_url(db: Session, video_url: str) -> IngestedVideo:
+    started_at = perf_counter()
     youtube_video_id = extract_youtube_video_id(video_url)
     canonical_url = canonical_youtube_video_url(youtube_video_id)
     video = db.scalar(select(Video).where(Video.youtube_video_id == youtube_video_id))
     if video is None:
         raise VideoNotIngestedError(f"Video has not been ingested yet: {youtube_video_id}")
 
+    fetch_started_at = perf_counter()
     item = await fetch_youtube_video(youtube_video_id)
     updated = _update_video_item(db, video, item, canonical_url)
+    updated.fetch_elapsed_ms = _elapsed_ms(fetch_started_at)
+    updated.total_elapsed_ms = _elapsed_ms(started_at)
     db.commit()
+    _log_ingestion_summary("update", updated)
     return updated
 
 
 async def ingest_videos(db: Session, video_ids: list[str]) -> list[IngestedVideo]:
+    started_at = perf_counter()
+    fetch_started_at = perf_counter()
     items = await fetch_youtube_videos(video_ids)
+    fetch_elapsed_ms = _elapsed_ms(fetch_started_at)
     ingested: list[IngestedVideo] = []
 
     for item in items:
         youtube_video_id = item["id"]
-        ingested.append(_ingest_video_item(db, item, canonical_youtube_video_url(youtube_video_id)))
+        video = _ingest_video_item(db, item, canonical_youtube_video_url(youtube_video_id))
+        video.fetch_elapsed_ms = fetch_elapsed_ms
+        ingested.append(video)
 
     db.commit()
+    total_elapsed_ms = _elapsed_ms(started_at)
+    for video in ingested:
+        video.total_elapsed_ms = total_elapsed_ms
+        _log_ingestion_summary("bulk_ingest", video)
     return ingested
 
 
@@ -120,6 +170,7 @@ def canonical_youtube_video_url(youtube_video_id: str) -> str:
 
 
 def _ingest_video_item(db: Session, item: dict, canonical_url: str) -> IngestedVideo:
+    started_at = perf_counter()
     youtube_video_id = item["id"]
     snippet = item.get("snippet", {})
     title = snippet.get("title") or youtube_video_id
@@ -139,13 +190,20 @@ def _ingest_video_item(db: Session, item: dict, canonical_url: str) -> IngestedV
     video.published_at = published_at
     db.flush()
 
+    parse_started_at = perf_counter()
     intervals = [
         interval
         for interval in parse_description_intervals(description)
         if normalize_text(interval.question) not in {"مقدمة", "خاتمة"}
     ]
     normalized_questions = [normalize_text(interval.question) for interval in intervals]
-    embeddings = get_embedding_service().embed_passages(normalized_questions)
+    parse_elapsed_ms = _elapsed_ms(parse_started_at)
+
+    embed_started_at = perf_counter()
+    embedding_service = get_embedding_service()
+    embeddings = embedding_service.embed_passages(normalized_questions)
+    embedding_usage = embedding_service.last_usage
+    embed_elapsed_ms = _elapsed_ms(embed_started_at)
     db.add_all(
         [
             QuestionInterval(
@@ -165,10 +223,19 @@ def _ingest_video_item(db: Session, item: dict, canonical_url: str) -> IngestedV
         url=canonical_url,
         title=title,
         intervals_imported=len(intervals),
+        parse_elapsed_ms=parse_elapsed_ms,
+        embed_elapsed_ms=embed_elapsed_ms,
+        embedding_provider=embedding_usage.provider if embedding_usage else None,
+        embedding_model=embedding_usage.model if embedding_usage else None,
+        embedding_prompt_tokens=embedding_usage.prompt_tokens if embedding_usage else None,
+        embedding_total_tokens=embedding_usage.total_tokens if embedding_usage else None,
+        embedding_cost=embedding_usage.cost if embedding_usage else None,
+        total_elapsed_ms=_elapsed_ms(started_at),
     )
 
 
 def _update_video_item(db: Session, video: Video, item: dict, canonical_url: str) -> IngestedVideo:
+    started_at = perf_counter()
     youtube_video_id = item["id"]
     snippet = item.get("snippet", {})
     title = snippet.get("title") or youtube_video_id
@@ -181,11 +248,13 @@ def _update_video_item(db: Session, video: Video, item: dict, canonical_url: str
     video.published_at = published_at
     db.flush()
 
+    parse_started_at = perf_counter()
     parsed_intervals = [
         interval
         for interval in parse_description_intervals(description)
         if normalize_text(interval.question) not in {"مقدمة", "خاتمة"}
     ]
+    parse_elapsed_ms = _elapsed_ms(parse_started_at)
     existing_by_start = {
         interval.start_seconds: interval
         for interval in db.scalars(select(QuestionInterval).where(QuestionInterval.video_id == video.id))
@@ -224,7 +293,11 @@ def _update_video_item(db: Session, video: Video, item: dict, canonical_url: str
     for interval in removed_intervals:
         db.delete(interval)
 
-    embeddings = get_embedding_service().embed_passages([normalized for _, normalized in intervals_to_embed])
+    embed_started_at = perf_counter()
+    embedding_service = get_embedding_service()
+    embeddings = embedding_service.embed_passages([normalized for _, normalized in intervals_to_embed])
+    embedding_usage = embedding_service.last_usage
+    embed_elapsed_ms = _elapsed_ms(embed_started_at)
     for (db_interval, _), embedding in zip(intervals_to_embed, embeddings, strict=True):
         db_interval.embedding = embedding
 
@@ -236,6 +309,14 @@ def _update_video_item(db: Session, video: Video, item: dict, canonical_url: str
         intervals_updated=len(intervals_to_embed) - imported_count,
         intervals_removed=len(removed_intervals),
         intervals_unchanged=unchanged_count,
+        parse_elapsed_ms=parse_elapsed_ms,
+        embed_elapsed_ms=embed_elapsed_ms,
+        embedding_provider=embedding_usage.provider if embedding_usage else None,
+        embedding_model=embedding_usage.model if embedding_usage else None,
+        embedding_prompt_tokens=embedding_usage.prompt_tokens if embedding_usage else None,
+        embedding_total_tokens=embedding_usage.total_tokens if embedding_usage else None,
+        embedding_cost=embedding_usage.cost if embedding_usage else None,
+        total_elapsed_ms=_elapsed_ms(started_at),
     )
 
 
@@ -243,3 +324,29 @@ def _parse_datetime(value: str | None) -> datetime | None:
     if not value:
         return None
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _log_ingestion_summary(operation: str, ingested: IngestedVideo) -> None:
+    logger.info(
+        "event=ingestion_finished operation=%s youtube_video_id=%s title=%r intervals_imported=%s intervals_updated=%s intervals_removed=%s intervals_unchanged=%s embedding_provider=%s embedding_model=%s embedding_prompt_tokens=%s embedding_total_tokens=%s embedding_cost=%s fetch_elapsed_ms=%.2f parse_elapsed_ms=%.2f embed_elapsed_ms=%.2f total_elapsed_ms=%.2f",
+        operation,
+        ingested.youtube_video_id,
+        ingested.title,
+        ingested.intervals_imported,
+        ingested.intervals_updated,
+        ingested.intervals_removed,
+        ingested.intervals_unchanged,
+        ingested.embedding_provider,
+        ingested.embedding_model,
+        ingested.embedding_prompt_tokens,
+        ingested.embedding_total_tokens,
+        ingested.embedding_cost,
+        ingested.fetch_elapsed_ms,
+        ingested.parse_elapsed_ms,
+        ingested.embed_elapsed_ms,
+        ingested.total_elapsed_ms,
+    )
+
+
+def _elapsed_ms(started_at: float) -> float:
+    return (perf_counter() - started_at) * 1000

@@ -47,10 +47,11 @@ class LLMClassifier:
 
     def classify(self, user_input: str) -> str:
         if not self.openrouter_api_key:
+            logger.error("event=llm_classifier_failed model=%s reason=missing_api_key", self.model_name)
             raise RuntimeError("OPENROUTER_API_KEY is required for LLM classification")
 
         started_at = perf_counter()
-        logger.info("LLM classifier started input=%r model=%s", user_input, self.model_name)
+        logger.info("event=llm_classifier_started input=%r model=%s", user_input, self.model_name)
         try:
             response = self._client.post(
                 OPENROUTER_CHAT_COMPLETIONS_URL,
@@ -74,17 +75,16 @@ class LLMClassifier:
             content = payload["choices"][0]["message"]["content"].strip().upper()
         except httpx.HTTPStatusError as exc:
             logger.exception(
-                "LLM classification failed input=%r model=%s status_code=%s response_body=%s elapsed_ms=%.1f",
+                "event=llm_classifier_failed input=%r model=%s status_code=%s elapsed_ms=%.1f",
                 user_input,
                 self.model_name,
                 exc.response.status_code,
-                exc.response.text,
                 _elapsed_ms(started_at),
             )
             raise RuntimeError("LLM classification failed") from exc
         except (httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
             logger.exception(
-                "LLM classification failed input=%r model=%s elapsed_ms=%.1f",
+                "event=llm_classifier_failed input=%r model=%s elapsed_ms=%.1f",
                 user_input,
                 self.model_name,
                 _elapsed_ms(started_at),
@@ -95,7 +95,7 @@ class LLMClassifier:
             if char in VALID_LABELS:
                 usage = payload.get("usage") or {}
                 logger.info(
-                    "LLM classifier result input=%r label=%s model=%s prompt_tokens=%s completion_tokens=%s total_tokens=%s elapsed_ms=%.1f",
+                    "event=llm_classifier_finished input=%r label=%s model=%s prompt_tokens=%s completion_tokens=%s total_tokens=%s elapsed_ms=%.1f",
                     user_input,
                     char,
                     self.model_name,
@@ -106,7 +106,7 @@ class LLMClassifier:
                 )
                 return char
         logger.warning(
-            "LLM classifier returned unexpected content input=%r content=%r model=%s elapsed_ms=%.1f",
+            "event=llm_classifier_unexpected_content input=%r content=%r model=%s elapsed_ms=%.1f",
             user_input,
             content,
             self.model_name,

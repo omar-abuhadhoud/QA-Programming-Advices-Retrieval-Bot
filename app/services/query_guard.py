@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass
 
+from app.core.config import settings
 from app.services.retrieval import RankedInterval
 from app.services.text import normalize_text
 
@@ -54,6 +55,11 @@ def low_confidence_message(ranked: list[RankedInterval]) -> str | None:
         return NO_MATCH_RESPONSE
 
     top = ranked[0]
+    if settings.reranker_provider != "none":
+        if top.final_score >= settings.reranker_score_threshold:
+            return None
+        return NO_MATCH_RESPONSE
+
     has_semantic_match = top.semantic_score >= 0.25
     has_keyword_match = top.keyword_score >= 0.12
     if not has_semantic_match and not has_keyword_match:

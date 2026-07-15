@@ -41,3 +41,7 @@ Thumbs.db
 # Local agent/tooling state
 .agents/
 .codex/
+
+
+
+logs/

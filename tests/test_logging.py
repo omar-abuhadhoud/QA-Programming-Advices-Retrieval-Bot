@@ -21,11 +21,9 @@ def test_configure_logging_does_not_duplicate_handlers(monkeypatch, tmp_path: Pa
         app_logging.configure_logging()
         app_logging.configure_logging()
 
-        assert _count_marked_handlers(logging.getLogger(), "backend_console") == 1
-        assert _count_marked_handlers(logging.getLogger(), "backend_file") == 1
-        for service, (logger_name, _, _) in app_logging.SERVICE_LOGGERS.items():
-            assert _count_marked_handlers(logging.getLogger(logger_name), f"{service}_file") == 1
+        assert _count_marked_handlers(logging.getLogger(), app_logging.ASYNC_HANDLER_MARKER) == 1
     finally:
+        app_logging.shutdown_logging()
         for logger, handlers in original_handlers.items():
             for handler in logger.handlers:
                 if handler not in handlers:
@@ -49,11 +47,13 @@ def test_configure_logging_uses_plain_append_files(monkeypatch, tmp_path: Path) 
     try:
         app_logging.configure_logging()
         logging.getLogger("test_logging").info("event=test_log_written")
+        app_logging.flush_logging()
 
         assert backend_log.exists()
         assert not list(tmp_path.glob("backend.log.*"))
         assert not list(tmp_path.glob("*.zip"))
     finally:
+        app_logging.shutdown_logging()
         for handler in root_logger.handlers:
             if handler not in original_handlers:
                 handler.close()
@@ -77,11 +77,13 @@ def test_configure_logging_suppresses_watchfiles_logs(monkeypatch, tmp_path: Pat
         app_logging.configure_logging()
         logging.getLogger("watchfiles.main").info("1 change detected")
         logging.getLogger("app.test").info("event=kept")
+        app_logging.flush_logging()
 
         log_text = backend_log.read_text(encoding="utf-8")
         assert "change detected" not in log_text
         assert "event=kept" in log_text
     finally:
+        app_logging.shutdown_logging()
         for handler in root_logger.handlers:
             if handler not in original_handlers:
                 handler.close()

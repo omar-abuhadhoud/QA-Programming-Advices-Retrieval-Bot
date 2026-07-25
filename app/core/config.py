@@ -5,8 +5,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://qa_bot:qa_bot@localhost:5432/qa_bot"
-    embedding_provider: str = "deepinfra"
-    embedding_model_name: str = "Qwen/Qwen3-Embedding-8B"
+    embedding_provider: str = "openrouter"
+    embedding_model_name: str = "qwen/qwen3-embedding-8b"
     embedding_dim: int = 4096
     llm_classifier_model_name: str = "openai/gpt-4.1-nano"
     llm_classifier_max_tokens: int = 16

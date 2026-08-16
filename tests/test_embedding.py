@@ -148,6 +148,7 @@ def test_runtime_only_server_changes_are_accepted() -> None:
     info = compatible_info()
     info.update(
         model_dtype="float16",
+        max_input_length=32768,
         max_batch_tokens=4096,
         max_client_batch_size=64,
         max_concurrent_requests=128,
@@ -183,15 +184,15 @@ def test_embedding_contract_has_resolved_native_values() -> None:
     assert EMBEDDING_CONTRACT.normalize is True
     assert EMBEDDING_CONTRACT.instruction is None
     assert EMBEDDING_CONTRACT.similarity_metric == "cosine"
-    assert EMBEDDING_CONTRACT.max_batch_tokens == 512
-    assert EMBEDDING_CONTRACT.max_client_batch_size == 16
-    assert EMBEDDING_CONTRACT.max_concurrent_requests == 16
-    assert EMBEDDING_CONTRACT.rayon_num_threads == 16
-    assert EMBEDDING_CONTRACT.omp_num_threads == 16
-    assert EMBEDDING_CONTRACT.mkl_num_threads == 16
+    assert EMBEDDING_CONTRACT.dtype == "float16"
+    assert EMBEDDING_CONTRACT.accelerator == "cuda"
+    assert EMBEDDING_CONTRACT.max_batch_tokens == 16384
+    assert EMBEDDING_CONTRACT.max_client_batch_size == 128
+    assert EMBEDDING_CONTRACT.max_concurrent_requests == 512
+    assert EMBEDDING_CONTRACT.requested_max_batch_requests == 128
     assert EMBEDDING_CONTRACT.tokenization_workers == 16
     assert EMBEDDING_CONTRACT.fingerprint == (
-        "65cf39f97240f34d1b48291fc60fc8f6c9f9c1aa25577fb33f2f2921ef103517"
+        "444447b4facf86daef800a6b757018baaf5f206e8b3a0823fc2d0910b2c39280"
     )
 
 
@@ -205,9 +206,10 @@ def test_runtime_changes_do_not_change_semantic_fingerprint() -> None:
         dtype="float16",
         max_client_batch_size=64,
         max_concurrent_requests=128,
-        rayon_num_threads=8,
-        omp_num_threads=8,
-        mkl_num_threads=8,
+        max_input_length=32768,
+        max_batch_tokens=8192,
+        truncate=True,
+        truncation_direction="left",
         tokenization_workers=8,
     )
 

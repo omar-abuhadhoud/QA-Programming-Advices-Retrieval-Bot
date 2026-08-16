@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
 from app.db.models import QuestionInterval, RetrievalResult, UserQuestion
-from app.services.embedding_registry import assert_embedding_configuration
 from app.services.embeddings import get_embedding_service
 from app.services.reranker import get_reranker_service
 from app.services.text import normalize_text
@@ -47,7 +46,6 @@ last_retrieval_decision: ContextVar[RetrievalDecision | None] = ContextVar(
 
 def retrieve_intervals(db: Session, question: str, limit: int) -> tuple[UserQuestion, list[RankedInterval]]:
     started_at = perf_counter()
-    assert_embedding_configuration(db)
     normalized = normalize_text(question)
     embedding_started_at = perf_counter()
     embedding = get_embedding_service().embed_question(question)

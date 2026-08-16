@@ -32,21 +32,21 @@ FastAPI backend plus Telegram adapter for embedding retrieval and reranking over
    TEI downloads the pinned model revision into the persistent `tei_cache` volume on its
    first start. Its host port is bound to loopback only.
 
-   TEI accepts up to 16 questions in one client request with a 512-token batch ceiling.
-   TEI admits 16 logical inputs concurrently and its CPU backend executes up to 4 in each model
-   batch. Tokenization, Rayon model compute, OpenMP, and MKL are each configured for all 16
-   logical CPU threads visible to Docker. Docker does not impose a CPU
-   or memory limit, so the container can see the CPUs and memory assigned to Docker Desktop,
-   although the configured model compute pools remain single-threaded.
+   TEI runs Qwen3 on the NVIDIA GPU in FP16 using the pinned CUDA image. Ingestion sends up to
+   128 questions per client request; TEI dynamically packs up to 128 requests and 16,384 tokens
+   into a GPU inference batch. It admits 512 logical inputs and uses 16 tokenizer workers to keep
+   the GPU fed. A lone interactive query runs immediately, while concurrent queries are dynamically
+   batched by TEI.
 
-   If this upgrades a database containing saved questions, migrations `0005`, `0007`, and `0008`
-   intentionally mark incompatible operational embedding contracts as not ready. API startup
-   will refuse to proceed until the vectors are rebuilt. Run the migration/re-index sequence
-   below before starting the full stack.
+   If this upgrades a database from before the Qwen3 migration, migration `0005` clears incompatible
+   saved vectors. API startup will refuse to proceed while any saved vector is missing. Run the
+   migration/re-index sequence below before starting the full stack.
 
-   Migration `0009` separates semantic compatibility from runtime configuration. CPU/GPU,
-   precision, TEI version, batching, concurrency, and thread changes no longer alter the database
-   fingerprint or require re-indexing. Only model-space changes require vector regeneration.
+   Migrations `0009` and `0010` separate semantic compatibility from runtime configuration.
+   CPU/GPU, precision, input limits, truncation policy, TEI version, batching, concurrency, and
+   thread changes do not require re-indexing. Only model-space changes require vector regeneration.
+   Migration `0011` removes the database embedding-configuration table entirely; runtime identity
+   is verified directly against TEI instead.
 
 3. To run the admin UI container as well:
 
@@ -112,7 +112,8 @@ FastAPI backend plus Telegram adapter for embedding retrieval and reranking over
 ## Useful Environment Values
 
 - `TEI_BASE_URL` selects the TEI endpoint only. Model identity, revision, dimension,
-  normalization, pooling, dtype, and preprocessing are an immutable application contract.
+  normalization, pooling, instruction, and preprocessing define stored-vector compatibility;
+  hardware, precision, input limits, batching, and concurrency are runtime settings.
 - `YOUTUBE_API_KEY` is required for `POST /admin/ingestion/videos`.
 - `API_KEY` is used for server-to-server backend calls such as the Telegram adapter and should be sent as `X-API-Key`.
 - `TELEGRAM_BOT_TOKEN` is required for the Telegram adapter.

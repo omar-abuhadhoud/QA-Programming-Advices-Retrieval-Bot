@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.models import QuestionInterval, Video
-from app.services.embedding_registry import assert_embedding_configuration
 from app.services.embeddings import get_embedding_service
 from app.services.text import normalize_text, parse_description_intervals
 
@@ -172,7 +171,6 @@ def canonical_youtube_video_url(youtube_video_id: str) -> str:
 
 def _ingest_video_item(db: Session, item: dict, canonical_url: str) -> IngestedVideo:
     started_at = perf_counter()
-    assert_embedding_configuration(db)
     youtube_video_id = item["id"]
     snippet = item.get("snippet", {})
     title = snippet.get("title") or youtube_video_id
@@ -238,7 +236,6 @@ def _ingest_video_item(db: Session, item: dict, canonical_url: str) -> IngestedV
 
 def _update_video_item(db: Session, video: Video, item: dict, canonical_url: str) -> IngestedVideo:
     started_at = perf_counter()
-    assert_embedding_configuration(db)
     youtube_video_id = item["id"]
     snippet = item.get("snippet", {})
     title = snippet.get("title") or youtube_video_id

@@ -119,37 +119,3 @@ class RateLimitEvent(Base):
     scope: Mapped[str] = mapped_column(String(32), nullable=False)
     key: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-
-
-class EmbeddingConfiguration(Base):
-    __tablename__ = "embedding_configuration"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
-    model_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    model_revision: Mapped[str] = mapped_column(String(64), nullable=False)
-    tei_version: Mapped[str] = mapped_column(String(32), nullable=False)
-    tei_image_digest: Mapped[str] = mapped_column(String(80), nullable=False)
-    dimension: Mapped[int] = mapped_column(Integer, nullable=False)
-    normalize: Mapped[bool] = mapped_column(nullable=False)
-    pooling: Mapped[str] = mapped_column(String(32), nullable=False)
-    dtype: Mapped[str] = mapped_column(String(32), nullable=False)
-    max_input_length: Mapped[int] = mapped_column(Integer, nullable=False)
-    truncate: Mapped[bool] = mapped_column(nullable=False)
-    server_auto_truncate: Mapped[bool] = mapped_column(nullable=False)
-    instruction: Mapped[str | None] = mapped_column(Text)
-    preprocessing_version: Mapped[str] = mapped_column(String(128), nullable=False)
-    similarity_metric: Mapped[str] = mapped_column(String(32), nullable=False)
-    max_batch_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
-    max_client_batch_size: Mapped[int] = mapped_column(Integer, nullable=False)
-    max_concurrent_requests: Mapped[int] = mapped_column(Integer, nullable=False)
-    requested_max_batch_requests: Mapped[int] = mapped_column(Integer, nullable=False)
-    effective_max_batch_requests: Mapped[int] = mapped_column(Integer, nullable=False)
-    rayon_num_threads: Mapped[int] = mapped_column(Integer, nullable=False)
-    omp_num_threads: Mapped[int] = mapped_column(Integer, nullable=False)
-    mkl_num_threads: Mapped[int] = mapped_column(Integer, nullable=False)
-    tokenization_workers: Mapped[int] = mapped_column(Integer, nullable=False)
-    ready: Mapped[bool] = mapped_column(nullable=False, server_default="false")
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
-    )

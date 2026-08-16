@@ -113,7 +113,6 @@ class EmbeddingService:
         expected = {
             "model_id": self.contract.model_id,
             "model_sha": self.contract.model_revision,
-            "max_input_length": self.contract.max_input_length,
         }
         mismatches = [
             f"{key}: expected {expected_value!r}, got {payload.get(key)!r}"

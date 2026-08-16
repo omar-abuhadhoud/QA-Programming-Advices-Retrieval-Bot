@@ -66,30 +66,38 @@ services:
       retries: 10
 
   tei:
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3@sha256:c26a226262ad4ff3330fb30b76653c1bb65da2fcf413b92284545a010e0a8a48
+    image: ghcr.io/huggingface/text-embeddings-inference:cuda-1.9.3@sha256:84bf2441cc388266613ebfe6692799db59f32b844dd95ab998ddee5eba84975a
     container_name: qa-bot-tei
-    environment:
-      RAYON_NUM_THREADS: "16"
-      OMP_NUM_THREADS: "16"
-      MKL_NUM_THREADS: "16"
-      MKL_CBWR: COMPATIBLE
+    # Driver 610 reports "CUDA UMD Version"; TEI 1.9.3's entrypoint only parses
+    # "CUDA Version" and otherwise loads an incompatible CUDA 12.9 shim.
+    # RTX 3080 is compute capability 8.6, served by TEI's Ampere binary.
+    entrypoint: ["text-embeddings-router-80"]
+    runtime: nvidia
+    shm_size: "1gb"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     command:
       - --model-id
       - Qwen/Qwen3-Embedding-0.6B
       - --revision
       - 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3
       - --dtype
-      - float32
+      - float16
       - --pooling
       - last-token
       - --max-batch-tokens
-      - "512"
+      - "16384"
       - --max-client-batch-size
-      - "16"
+      - "128"
       - --max-batch-requests
-      - "1"
+      - "128"
       - --max-concurrent-requests
-      - "16"
+      - "512"
       - --tokenization-workers
       - "16"
       - --auto-truncate=true

@@ -7,15 +7,13 @@ full re-embedding.
 | Setting | Pinned value |
 | --- | --- |
 | Semantic contract version | `qwen3-question-similarity-v1` |
-| Semantic fingerprint | `65cf39f97240f34d1b48291fc60fc8f6c9f9c1aa25577fb33f2f2921ef103517` |
+| Semantic fingerprint | `444447b4facf86daef800a6b757018baaf5f206e8b3a0823fc2d0910b2c39280` |
 | Model | `Qwen/Qwen3-Embedding-0.6B` |
 | Model/tokenizer revision | `97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3` |
 | Native embedding dimension | `1024` (no Matryoshka truncation) |
 | Pooling | Last token (`last_token`) |
 | Output normalization | L2 normalization enabled explicitly on every `/embed` request |
 | Similarity | Cosine similarity (`pgvector` cosine distance) |
-| Maximum input length | 512 tokens (the model supports 32K; this application embeds short questions) |
-| Truncation | Request-level truncation disabled; over-length input is rejected, direction explicitly `right` |
 | Instruction / prefix | None for both saved and incoming questions |
 | Preprocessing | `question-normalization-v1`, described below |
 
@@ -27,11 +25,14 @@ compatibility. They can change without modifying or re-indexing stored vectors.
 | Setting | Current value |
 | --- | --- |
 | TEI | `1.9.3`, git `06670157fb6c1523482219bdb2d1660277d38088` |
-| TEI image | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3` |
-| Backend / precision | TEI Candle CPU, `float32`, unquantized |
-| Client/inference batch shape | Up to 16 inputs per client request; CPU backend executes at most 4 per inference batch |
-| Request admission | 16 logical inputs |
-| CPU execution | 16 Rayon, OpenMP, and MKL threads; 16 tokenization workers |
+| TEI image | `ghcr.io/huggingface/text-embeddings-inference:cuda-1.9.3` pinned by digest |
+| Backend / precision | NVIDIA CUDA on the RTX 3080 Laptop GPU, `float16`, unquantized, Flash Attention enabled by the CUDA image |
+| GPU binary | TEI Ampere (`text-embeddings-router-80`) selected explicitly for compute capability 8.6 |
+| Client/inference batch shape | Up to 128 inputs per client request; dynamic batches capped at 128 requests / 16,384 total tokens |
+| Request admission | 512 logical inputs |
+| Tokenization | 16 tokenizer workers feed the GPU |
+| Maximum input length | 16,384 tokens; runtime policy, not stored-vector compatibility |
+| Request truncation | Disabled explicitly; over-length input is rejected |
 | TEI server auto-truncate | Enabled; every application request explicitly sends `truncate=false` |
 
 ## Symmetric question procedure
@@ -54,26 +55,35 @@ application compares short questions to short questions, so applying that instru
 only one side would violate the intended symmetric space. No instruction is used on either
 side.
 
-The application sends lists in chunks of at most 16 inputs. TEI admits 16 concurrent logical
-inputs, allowing one client batch to enter the queue without HTTP 429 responses. The CPU backend
-supports at most four requests in each model inference batch, so TEI schedules a full client batch
-internally. The 512-token ceiling preserves the application's per-question limit and is shared
-by every inference batch. TEI v1.9.3's
-CPU backend reports an effective `max_batch_requests=4` after warmup even when `1` is requested.
-These values affect throughput, not database compatibility.
+Ingestion sends all parsed questions through `embed_questions`, which chunks unusually large
+imports at 128 inputs per HTTP request. TEI then packs work dynamically within a 16,384-token
+and 128-request inference-batch ceiling. Normal retrieval sends one question immediately for low
+latency; simultaneous users' independent requests share TEI's queue and are dynamically batched.
+The 512-request admission limit supplies backpressure without limiting ordinary batches. These
+values affect throughput, not database compatibility.
 
-## Storage guard
+The explicit Ampere entrypoint also works around TEI 1.9.3's launcher parsing on the installed
+NVIDIA 610 driver: that driver labels its capability as `CUDA UMD Version`, while the launcher
+looks for `CUDA Version` and otherwise selects the wrong compatibility library. Docker still
+reserves the GPU through the NVIDIA runtime, and startup logs must show `FlashQwen3 ... on Cuda`.
 
-`embedding_configuration` has one row containing contract metadata, the semantic fingerprint,
-and a `ready` flag. Startup, ingestion, and query paths reject a missing, semantically mismatched,
-or not-ready configuration. Runtime-only metadata is not compared by the database guard.
-Migration `0005` deletes incompatible historical user-question vectors,
-nulls every saved-question vector, changes vector width to 1024, and sets `ready=false` when
-saved questions exist. The re-index command publishes not-ready before work begins and only
-sets ready after every saved question has a valid new vector.
+## Runtime and storage validation
+
+The embedding contract is pinned in application source rather than duplicated in a frequently
+updated database table. API startup verifies model ID, model revision, pooling, vector dimension,
+and normalization directly against TEI and rejects any saved question with a missing vector.
+Migration `0005` historically deleted incompatible user-question vectors, cleared saved vectors,
+and changed vector width to 1024 for the Qwen3 migration.
 
 Migration `0009` replaces the former full-runtime fingerprint with the semantic fingerprint.
 It updates metadata only: it does not delete rows, clear vectors, change `ready`, or run re-indexing.
+
+Migration `0010` narrows that semantic fingerprint to vector-space identity and records the CUDA
+runtime metadata. It also leaves every saved and user-question vector and the `ready` flag untouched.
+
+Migration `0011` drops `embedding_configuration`. It does not touch either embedding column or any
+question row. Re-indexing replaces all saved vectors inside one database transaction, so readers
+see the prior complete set until the replacement set commits; failures roll the transaction back.
 
 No approximate vector index existed before this migration, and none is introduced. Search
 uses full pgvector cosine ordering, so there is no ANN index to rebuild. Candidate generation
@@ -82,7 +92,7 @@ only embedding similarity feeds candidates to the reranker.
 
 ## Reproducibility limits
 
-CPU/GPU backends, batch shapes, thread counts, TEI releases, and numerical precision can produce
+CPU/GPU backends, input limits, truncation policy, batch shapes, thread counts, TEI releases, and numerical precision can produce
 small floating-point differences while remaining in the same semantic vector space. They are
 captured by the runtime fingerprint for diagnostics and do not invalidate stored vectors. This
 does not promise bit-for-bit identity across hardware or runtimes; model/revision, dimension,

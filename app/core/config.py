@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     reranker_model_name: str = "Qwen/Qwen3-Reranker-0.6B"
     reranker_instruction: str = "retrieve relevant passages that are similar to the query"
     reranker_candidate_limit: int = 30
-    reranker_score_threshold: float = 0.5
+    reranker_score_threshold: float = 0.2
     log_level: str = "INFO"
     log_level_api: str | None = None
     log_level_ingestion: str | None = None

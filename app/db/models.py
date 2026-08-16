@@ -4,7 +4,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.config import settings
+from app.core.embedding_contract import EMBEDDING_CONTRACT
 from app.db.base import Base
 
 
@@ -51,7 +51,7 @@ class QuestionInterval(Base):
     question_normalized: Mapped[str] = mapped_column(Text, nullable=False)
     start_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
     end_seconds: Mapped[int | None] = mapped_column(Integer)
-    embedding: Mapped[list[float]] = mapped_column(Vector(settings.embedding_dim), nullable=False)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_CONTRACT.dimension), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     video: Mapped[Video] = relationship(back_populates="intervals")
@@ -65,7 +65,7 @@ class UserQuestion(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     question_original: Mapped[str] = mapped_column(Text, nullable=False)
     question_normalized: Mapped[str] = mapped_column(Text, nullable=False)
-    embedding: Mapped[list[float]] = mapped_column(Vector(settings.embedding_dim), nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_CONTRACT.dimension), nullable=False)
     asked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     user: Mapped[User] = relationship(back_populates="questions")
@@ -82,7 +82,6 @@ class RetrievalResult(Base):
     interval_id: Mapped[int] = mapped_column(ForeignKey("question_intervals.id", ondelete="CASCADE"), nullable=False)
     rank: Mapped[int] = mapped_column(Integer, nullable=False)
     semantic_score: Mapped[float] = mapped_column(Float, nullable=False)
-    keyword_score: Mapped[float] = mapped_column(Float, nullable=False)
     final_score: Mapped[float] = mapped_column(Float, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
@@ -120,3 +119,32 @@ class RateLimitEvent(Base):
     scope: Mapped[str] = mapped_column(String(32), nullable=False)
     key: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class EmbeddingConfiguration(Base):
+    __tablename__ = "embedding_configuration"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    model_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    model_revision: Mapped[str] = mapped_column(String(64), nullable=False)
+    tei_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    tei_image_digest: Mapped[str] = mapped_column(String(80), nullable=False)
+    dimension: Mapped[int] = mapped_column(Integer, nullable=False)
+    normalize: Mapped[bool] = mapped_column(nullable=False)
+    pooling: Mapped[str] = mapped_column(String(32), nullable=False)
+    dtype: Mapped[str] = mapped_column(String(32), nullable=False)
+    max_input_length: Mapped[int] = mapped_column(Integer, nullable=False)
+    truncate: Mapped[bool] = mapped_column(nullable=False)
+    server_auto_truncate: Mapped[bool] = mapped_column(nullable=False)
+    instruction: Mapped[str | None] = mapped_column(Text)
+    preprocessing_version: Mapped[str] = mapped_column(String(128), nullable=False)
+    similarity_metric: Mapped[str] = mapped_column(String(32), nullable=False)
+    max_client_batch_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_concurrent_requests: Mapped[int] = mapped_column(Integer, nullable=False)
+    requested_max_batch_requests: Mapped[int] = mapped_column(Integer, nullable=False)
+    effective_max_batch_requests: Mapped[int] = mapped_column(Integer, nullable=False)
+    ready: Mapped[bool] = mapped_column(nullable=False, server_default="false")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )

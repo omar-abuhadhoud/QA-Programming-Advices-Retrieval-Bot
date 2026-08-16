@@ -60,9 +60,7 @@ def low_confidence_message(ranked: list[RankedInterval]) -> str | None:
             return None
         return NO_MATCH_RESPONSE
 
-    has_semantic_match = top.semantic_score >= 0.25
-    has_keyword_match = top.keyword_score >= 0.12
-    if not has_semantic_match and not has_keyword_match:
+    if top.semantic_score < 0.25:
         return NO_MATCH_RESPONSE
 
     return None

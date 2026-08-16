@@ -1,13 +1,13 @@
 # YouTube Live QA Bot
 
-FastAPI backend plus Telegram adapter for level-one hybrid retrieval over indexed YouTube live question intervals.
+FastAPI backend plus Telegram adapter for embedding retrieval and reranking over indexed YouTube live question intervals.
 
 ## Stack
 
 - FastAPI backend
-- PostgreSQL with `pgvector` and `pg_trgm`
+- PostgreSQL with `pgvector`
 - SQLAlchemy + Alembic
-- OpenRouter embeddings by default
+- Pinned Qwen3-Embedding-0.6B served by Hugging Face TEI
 - Telegram bot as a thin client over the backend API
 
 ## Setup
@@ -20,21 +20,23 @@ FastAPI backend plus Telegram adapter for level-one hybrid retrieval over indexe
    Copy-Item .env.example .env
    ```
 
-2. Start PostgreSQL and the API:
+2. Set `TELEGRAM_BOT_TOKEN` and `API_KEY` in `.env`, then start PostgreSQL,
+   TEI, the API, and the Telegram bot:
 
    ```powershell
    docker compose up --build
    ```
 
    The API will run at `http://localhost:8000` and apply Alembic migrations on startup.
+   The Telegram bot waits for the API health check before it starts polling.
+   TEI downloads the pinned model revision into the persistent `tei_cache` volume on its
+   first start. Its host port is bound to loopback only.
 
-3. To also run the Telegram adapter:
+   If this upgrades a database containing saved questions, migration `0005` intentionally
+   invalidates the old vectors and API startup will refuse to proceed until they are rebuilt.
+   Run the migration/re-index sequence below before starting the full stack.
 
-   ```powershell
-   docker compose --profile bot up --build
-   ```
-
-4. To run the admin UI container:
+3. To run the admin UI container as well:
 
    ```powershell
    docker compose --profile admin up --build
@@ -44,10 +46,10 @@ FastAPI backend plus Telegram adapter for level-one hybrid retrieval over indexe
 
 ### Local Python Setup
 
-1. Start PostgreSQL:
+1. Start PostgreSQL and TEI:
 
    ```powershell
-   docker compose up -d postgres
+   docker compose up -d postgres tei
    ```
 
 2. Install dependencies:
@@ -97,13 +99,38 @@ FastAPI backend plus Telegram adapter for level-one hybrid retrieval over indexe
 
 ## Useful Environment Values
 
-- `EMBEDDING_PROVIDER=openrouter` uses the configured OpenRouter embedding model.
-- `EMBEDDING_PROVIDER=fake` uses deterministic local vectors for quick tests and development.
+- `TEI_BASE_URL` selects the TEI endpoint only. Model identity, revision, dimension,
+  normalization, pooling, dtype, and preprocessing are an immutable application contract.
 - `YOUTUBE_API_KEY` is required for `POST /admin/ingestion/videos`.
 - `API_KEY` is used for server-to-server backend calls such as the Telegram adapter and should be sent as `X-API-Key`.
 - `TELEGRAM_BOT_TOKEN` is required for the Telegram adapter.
 - `ASK_USER_RATE_LIMIT_PER_HOUR` limits `POST /questions/ask` per user identity, default `20`.
 - `ASK_GLOBAL_RATE_LIMIT_PER_HOUR` limits total `POST /questions/ask` calls, default `1000`.
+
+## Embedding migration and verification
+
+For an existing database, stop the API and run these commands in order:
+
+```powershell
+docker compose stop api
+docker compose up -d postgres tei
+docker compose run --rm api alembic upgrade head
+docker compose run --rm api reindex-embeddings
+docker compose up -d api
+```
+
+The migration deletes historical user-question embeddings and their dependent retrieval and
+feedback rows. It keeps saved-question text and regenerates every saved vector atomically in
+the new 1024-dimensional Qwen3 space. There is no transformation of legacy vectors.
+
+Run the live three-question semantic smoke test with:
+
+```powershell
+docker compose run --rm api evaluate-embeddings
+```
+
+See [the embedding contract](docs/embedding-contract.md) for the complete pinned values,
+fingerprint guard, preprocessing procedure, and reproducibility caveats.
 
 The Angular admin UI does not send backend secrets. Before exposing the admin UI outside local development, protect it with real authentication or hosting-level access control.
 

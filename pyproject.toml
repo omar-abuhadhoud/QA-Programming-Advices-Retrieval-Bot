@@ -1,7 +1,7 @@
 [project]
 name = "youtube-live-qa-bot"
 version = "0.1.0"
-description = "FastAPI backend and Telegram adapter for hybrid YouTube live QA retrieval."
+description = "FastAPI backend and Telegram adapter for embedding-based YouTube live QA retrieval."
 requires-python = ">=3.11"
 dependencies = [
     "alembic>=1.13.0",

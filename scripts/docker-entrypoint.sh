@@ -9,8 +9,14 @@ case "$1" in
   bot)
     exec python -m app.telegram_bot
     ;;
+  reindex-embeddings)
+    alembic upgrade head
+    exec python -m app.cli.reindex_embeddings
+    ;;
+  evaluate-embeddings)
+    exec python -m app.cli.evaluate_embeddings
+    ;;
   *)
     exec "$@"
     ;;
 esac
-

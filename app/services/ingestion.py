@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.models import QuestionInterval, Video
+from app.services.embedding_registry import assert_embedding_configuration
 from app.services.embeddings import get_embedding_service
 from app.services.text import normalize_text, parse_description_intervals
 
@@ -171,6 +172,7 @@ def canonical_youtube_video_url(youtube_video_id: str) -> str:
 
 def _ingest_video_item(db: Session, item: dict, canonical_url: str) -> IngestedVideo:
     started_at = perf_counter()
+    assert_embedding_configuration(db)
     youtube_video_id = item["id"]
     snippet = item.get("snippet", {})
     title = snippet.get("title") or youtube_video_id
@@ -201,7 +203,7 @@ def _ingest_video_item(db: Session, item: dict, canonical_url: str) -> IngestedV
 
     embed_started_at = perf_counter()
     embedding_service = get_embedding_service()
-    embeddings = embedding_service.embed_passages(normalized_questions)
+    embeddings = embedding_service.embed_questions([interval.question for interval in intervals])
     embedding_usage = embedding_service.last_usage
     embed_elapsed_ms = _elapsed_ms(embed_started_at)
     db.add_all(
@@ -236,6 +238,7 @@ def _ingest_video_item(db: Session, item: dict, canonical_url: str) -> IngestedV
 
 def _update_video_item(db: Session, video: Video, item: dict, canonical_url: str) -> IngestedVideo:
     started_at = perf_counter()
+    assert_embedding_configuration(db)
     youtube_video_id = item["id"]
     snippet = item.get("snippet", {})
     title = snippet.get("title") or youtube_video_id
@@ -283,7 +286,7 @@ def _update_video_item(db: Session, video: Video, item: dict, canonical_url: str
         db_interval.question_original = parsed_interval.question
         db_interval.question_normalized = normalized
         db_interval.end_seconds = parsed_interval.end_seconds
-        intervals_to_embed.append((db_interval, normalized))
+        intervals_to_embed.append((db_interval, parsed_interval.question))
 
     removed_intervals = [
         interval
@@ -295,7 +298,7 @@ def _update_video_item(db: Session, video: Video, item: dict, canonical_url: str
 
     embed_started_at = perf_counter()
     embedding_service = get_embedding_service()
-    embeddings = embedding_service.embed_passages([normalized for _, normalized in intervals_to_embed])
+    embeddings = embedding_service.embed_questions([question for _, question in intervals_to_embed])
     embedding_usage = embedding_service.last_usage
     embed_elapsed_ms = _elapsed_ms(embed_started_at)
     for (db_interval, _), embedding in zip(intervals_to_embed, embeddings, strict=True):

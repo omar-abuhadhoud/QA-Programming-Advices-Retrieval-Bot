@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from contextlib import asynccontextmanager
 from hmac import compare_digest
 import logging
 import time
@@ -26,6 +27,7 @@ from app.schemas import (
     RetrievalResultResponse,
 )
 from app.services.feedback import save_question_feedback
+from app.services.embedding_runtime import verify_runtime_embedding_stack
 from app.services.ingestion import VideoAlreadyIngestedError, VideoNotIngestedError, ingest_video_url, update_video_url
 from app.services.query_guard import low_confidence_message
 from app.services import retrieval
@@ -39,7 +41,13 @@ configure_logging()
 logger = logging.getLogger(__name__)
 api_logger = logging.getLogger("app.api.access")
 
-app = FastAPI(title="YouTube Live QA Bot API", version="0.1.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    verify_runtime_embedding_stack()
+    yield
+
+
+app = FastAPI(title="YouTube Live QA Bot API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -157,7 +165,7 @@ def ask_question(
     if message is not None:
         db.commit()
         api_logger.info(
-            "event=question_rejected_by_reranker request_id=%s user_question_id=%s user_source=%s external_user_id=%s outcome=reranker_below_threshold reranker_accepted_count=%s reranker_acceptance_threshold=%s reranker_highest_calculated_score=%s reranker_highest_score_question=%r reranker_highest_score_passed_threshold=%s highest_semantic_score=%s highest_keyword_score=%s top_accepted_rerank_score=%s question=%r elapsed_ms=%.2f",
+            "event=question_rejected_by_reranker request_id=%s user_question_id=%s user_source=%s external_user_id=%s outcome=reranker_below_threshold reranker_accepted_count=%s reranker_acceptance_threshold=%s reranker_highest_calculated_score=%s reranker_highest_score_question=%r reranker_highest_score_passed_threshold=%s highest_semantic_score=%s top_accepted_rerank_score=%s question=%r elapsed_ms=%.2f",
             request_id,
             user_question.id,
             payload.user.source,
@@ -168,7 +176,6 @@ def ask_question(
             retrieval_decision.highest_rerank_question if retrieval_decision else None,
             retrieval_decision.highest_score_passed_threshold if retrieval_decision else None,
             retrieval_decision.highest_semantic_score if retrieval_decision else None,
-            retrieval_decision.highest_keyword_score if retrieval_decision else None,
             _top_score(ranked, "final_score"),
             payload.question,
             _elapsed_ms(started_at),
@@ -178,7 +185,7 @@ def ask_question(
     results = save_retrieval_results(db, user_question, ranked)
     db.commit()
     api_logger.info(
-        "event=question_answered_by_reranker request_id=%s user_question_id=%s user_source=%s external_user_id=%s outcome=reranker_accepted reranker_accepted_count=%s reranker_acceptance_threshold=%s reranker_highest_calculated_score=%s reranker_highest_score_question=%r reranker_highest_score_passed_threshold=%s highest_semantic_score=%s highest_keyword_score=%s top_accepted_rerank_score=%s question=%r elapsed_ms=%.2f",
+        "event=question_answered_by_reranker request_id=%s user_question_id=%s user_source=%s external_user_id=%s outcome=reranker_accepted reranker_accepted_count=%s reranker_acceptance_threshold=%s reranker_highest_calculated_score=%s reranker_highest_score_question=%r reranker_highest_score_passed_threshold=%s highest_semantic_score=%s top_accepted_rerank_score=%s question=%r elapsed_ms=%.2f",
         request_id,
         user_question.id,
         payload.user.source,
@@ -189,7 +196,6 @@ def ask_question(
         retrieval_decision.highest_rerank_question if retrieval_decision else None,
         retrieval_decision.highest_score_passed_threshold if retrieval_decision else None,
         retrieval_decision.highest_semantic_score if retrieval_decision else None,
-        retrieval_decision.highest_keyword_score if retrieval_decision else None,
         _top_score(ranked, "final_score"),
         payload.question,
         _elapsed_ms(started_at),
@@ -209,7 +215,6 @@ def ask_question(
                 end_seconds=result.interval.end_seconds,
                 url=_timestamp_url(result.interval.video.youtube_video_id, result.interval.start_seconds),
                 semantic_score=result.semantic_score,
-                keyword_score=result.keyword_score,
                 final_score=result.final_score,
             )
             for result in results

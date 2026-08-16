@@ -7,27 +7,34 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://qa_bot:qa_bot@postgres:5432/qa_bot
       BACKEND_BASE_URL: http://api:8000
+      TEI_BASE_URL: http://tei:80
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
     depends_on:
       postgres:
+        condition: service_healthy
+      tei:
         condition: service_healthy
     command: ["api"]
 
   telegram-bot:
     build: .
     container_name: qa-bot-telegram
-    env_file:
-      - .env
     environment:
-      DATABASE_URL: postgresql+psycopg://qa_bot:qa_bot@postgres:5432/qa_bot
       BACKEND_BASE_URL: http://api:8000
+      API_KEY: ${API_KEY}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      RETRIEVAL_LIMIT: ${RETRIEVAL_LIMIT:-3}
     depends_on:
       api:
-        condition: service_started
+        condition: service_healthy
     command: ["bot"]
-    profiles:
-      - bot
 
   admin-ui:
     build:
@@ -58,5 +65,45 @@ services:
       timeout: 5s
       retries: 10
 
+  tei:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3@sha256:c26a226262ad4ff3330fb30b76653c1bb65da2fcf413b92284545a010e0a8a48
+    container_name: qa-bot-tei
+    environment:
+      RAYON_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      MKL_CBWR: COMPATIBLE
+    command:
+      - --model-id
+      - Qwen/Qwen3-Embedding-0.6B
+      - --revision
+      - 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3
+      - --dtype
+      - float32
+      - --pooling
+      - last-token
+      - --max-batch-tokens
+      - "512"
+      - --max-client-batch-size
+      - "1"
+      - --max-batch-requests
+      - "1"
+      - --max-concurrent-requests
+      - "1"
+      - --tokenization-workers
+      - "1"
+      - --auto-truncate=true
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - tei_cache:/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:80/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 10m
+
 volumes:
   postgres_data:
+  tei_cache:

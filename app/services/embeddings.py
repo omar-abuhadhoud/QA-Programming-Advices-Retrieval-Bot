@@ -1,16 +1,17 @@
-import hashlib
 import logging
 import math
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from time import perf_counter
+from typing import Any
 
 import httpx
 
 from app.core.config import settings
+from app.core.embedding_contract import EMBEDDING_CONTRACT, EmbeddingContract
+from app.services.text import normalize_text
 
-OPENROUTER_EMBEDDINGS_URL = "https://openrouter.ai/api/v1/embeddings"
-DEEPINFRA_EMBEDDINGS_URL = "https://api.deepinfra.com/v1/openai/embeddings"
 logger = logging.getLogger(__name__)
 
 
@@ -21,274 +22,174 @@ class EmbeddingUsage:
     input_count: int
     prompt_tokens: int | None = None
     total_tokens: int | None = None
-    cost: float | None = None
+    cost: float | None = 0.0
 
 
 class EmbeddingService:
+    """Canonical symmetric question embedding client.
+
+    Every saved question and incoming question goes through ``embed_questions``.
+    Calls intentionally contain one input so vector output cannot depend on client
+    batch shape. TEI is also configured to execute at most one request per batch.
+    """
+
     def __init__(
         self,
-        provider: str,
-        model_name: str,
-        dimension: int,
-        openrouter_api_key: str = "",
-        deepinfra_api_key: str = "",
+        base_url: str,
+        *,
+        contract: EmbeddingContract = EMBEDDING_CONTRACT,
+        connect_timeout_seconds: float = 5.0,
+        request_timeout_seconds: float = 60.0,
+        retry_attempts: int = 3,
+        client: httpx.Client | None = None,
     ) -> None:
-        self.provider = provider
-        self.model_name = model_name
-        self.dimension = dimension
-        self.openrouter_api_key = openrouter_api_key
-        self.deepinfra_api_key = deepinfra_api_key
-        self._client = httpx.Client(timeout=60)
+        self.base_url = base_url.rstrip("/")
+        self.contract = contract
+        self.retry_attempts = max(retry_attempts, 1)
+        self._client = client or httpx.Client(
+            timeout=httpx.Timeout(
+                request_timeout_seconds,
+                connect=connect_timeout_seconds,
+            )
+        )
         self.last_usage: EmbeddingUsage | None = None
 
-    def embed_query(self, text: str) -> list[float]:
-        return self.embed_queries([text])[0]
+    def prepare_question(self, text: str) -> str:
+        prepared = normalize_text(text)
+        if not prepared:
+            raise RuntimeError("Question is empty after canonical normalization")
+        return prepared
 
-    def embed_passage(self, text: str) -> list[float]:
-        return self.embed_passages([text])[0]
+    def embed_question(self, text: str) -> list[float]:
+        return self.embed_questions([text])[0]
 
-    def embed_queries(self, texts: list[str]) -> list[list[float]]:
-        return self._embed_many(texts)
-
-    def embed_passages(self, texts: list[str]) -> list[list[float]]:
-        return self._embed_many(texts)
-
-    def _embed_many(self, texts: list[str]) -> list[list[float]]:
+    def embed_questions(self, texts: list[str]) -> list[list[float]]:
         if not texts:
+            self.last_usage = EmbeddingUsage(
+                provider="tei",
+                model=self.contract.model_id,
+                input_count=0,
+            )
             return []
 
-        if self.provider == "fake":
-            logger.debug(
-                "event=embedding_started provider=fake model=%s input_count=%s dimension=%s",
-                self.model_name,
-                len(texts),
-                self.dimension,
-            )
-            self.last_usage = EmbeddingUsage(provider="fake", model=self.model_name, input_count=len(texts), cost=0.0)
-            return [self._fake_embedding(text) for text in texts]
-
-        if self.provider == "deepinfra":
-            return self._deepinfra_embeddings(texts)
-
-        if self.provider == "openrouter":
-            return self._openrouter_embeddings(texts)
-
-        raise RuntimeError(
-            f"Unsupported embedding provider '{self.provider}'. Use 'deepinfra', 'openrouter', or 'fake'."
-        )
-
-    def _openrouter_embeddings(self, texts: list[str]) -> list[list[float]]:
-        if not self.openrouter_api_key:
-            logger.error("event=embedding_failed provider=openrouter model=%s reason=missing_api_key", self.model_name)
-            raise RuntimeError("OPENROUTER_API_KEY is required for OpenRouter embeddings")
-
         started_at = perf_counter()
-        try:
-            response = self._client.post(
-                OPENROUTER_EMBEDDINGS_URL,
-                headers={
-                    "Authorization": f"Bearer {self.openrouter_api_key}",
-                    "Content-Type": "application/json",
-                    "X-OpenRouter-Title": "YouTube Live QA Bot",
-                },
-                json={
-                    "model": self.model_name,
-                    "input": texts,
-                },
-            )
-            response.raise_for_status()
-        except httpx.TimeoutException as exc:
-            logger.exception(
-                "event=embedding_failed provider=openrouter model=%s input_count=%s reason=timeout elapsed_ms=%.2f",
-                self.model_name,
-                len(texts),
-                _elapsed_ms(started_at),
-            )
-            raise RuntimeError("Embedding provider timed out") from exc
-        except httpx.HTTPError as exc:
-            status_code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-            logger.exception(
-                "event=embedding_failed provider=openrouter model=%s input_count=%s status_code=%s elapsed_ms=%.2f",
-                self.model_name,
-                len(texts),
-                status_code,
-                _elapsed_ms(started_at),
-            )
-            raise RuntimeError("Embedding provider request failed") from exc
-
-        payload = response.json()
-        data = payload.get("data") or []
-        if len(data) != len(texts):
-            logger.error(
-                "event=embedding_failed provider=openrouter model=%s input_count=%s returned_count=%s reason=count_mismatch elapsed_ms=%.2f",
-                self.model_name,
-                len(texts),
-                len(data),
-                _elapsed_ms(started_at),
-            )
-            raise RuntimeError(f"OpenRouter returned {len(data)} embeddings for {len(texts)} inputs")
-        if any("embedding" not in item for item in data):
-            logger.error(
-                "event=embedding_failed provider=openrouter model=%s input_count=%s reason=missing_embedding elapsed_ms=%.2f",
-                self.model_name,
-                len(texts),
-                _elapsed_ms(started_at),
-            )
-            raise RuntimeError("OpenRouter embedding response did not include an embedding")
-
-        data = sorted(data, key=lambda item: item.get("index", 0))
-        usage = payload.get("usage") or {}
-        cost = _extract_openrouter_cost(payload)
+        embeddings = [self._embed_prepared(self.prepare_question(text)) for text in texts]
         self.last_usage = EmbeddingUsage(
-            provider="openrouter",
-            model=self.model_name,
+            provider="tei",
+            model=self.contract.model_id,
             input_count=len(texts),
-            prompt_tokens=usage.get("prompt_tokens"),
-            total_tokens=usage.get("total_tokens"),
-            cost=cost,
         )
         logger.info(
-            "event=embedding_finished provider=openrouter model=%s input_count=%s returned_count=%s prompt_tokens=%s total_tokens=%s cost=%s elapsed_ms=%.2f",
-            self.model_name,
+            "event=embedding_finished provider=tei model=%s model_revision=%s "
+            "fingerprint=%s input_count=%s elapsed_ms=%.2f",
+            self.contract.model_id,
+            self.contract.model_revision,
+            self.contract.fingerprint,
             len(texts),
-            len(data),
-            self.last_usage.prompt_tokens,
-            self.last_usage.total_tokens,
-            self.last_usage.cost,
             _elapsed_ms(started_at),
         )
-        return [self._validate_dimension([float(value) for value in item["embedding"]]) for item in data]
+        return embeddings
 
-    def _deepinfra_embeddings(self, texts: list[str]) -> list[list[float]]:
-        if not self.deepinfra_api_key:
-            logger.error("event=embedding_failed provider=deepinfra model=%s reason=missing_api_key", self.model_name)
-            raise RuntimeError("DEEPINFRA_API_KEY is required for DeepInfra embeddings")
+    def verify_server(self) -> dict[str, Any]:
+        try:
+            response = self._request("GET", "/info")
+            payload = response.json()
+        except (ValueError, httpx.HTTPError) as exc:
+            raise RuntimeError("Could not read TEI server metadata") from exc
 
+        expected = {
+            "model_id": self.contract.model_id,
+            "model_sha": self.contract.model_revision,
+            "model_dtype": self.contract.dtype,
+            "max_input_length": self.contract.max_input_length,
+            "max_client_batch_size": self.contract.max_client_batch_size,
+            "max_concurrent_requests": self.contract.max_concurrent_requests,
+            "max_batch_requests": self.contract.effective_max_batch_requests,
+            "auto_truncate": self.contract.server_auto_truncate,
+            "version": self.contract.tei_version,
+            "sha": self.contract.tei_git_sha,
+        }
+        mismatches = [
+            f"{key}: expected {expected_value!r}, got {payload.get(key)!r}"
+            for key, expected_value in expected.items()
+            if payload.get(key) != expected_value
+        ]
+        pooling = ((payload.get("model_type") or {}).get("embedding") or {}).get("pooling")
+        if pooling != self.contract.pooling:
+            mismatches.append(
+                f"pooling: expected {self.contract.pooling!r}, got {pooling!r}"
+            )
+        if mismatches:
+            raise RuntimeError("Incompatible TEI embedding configuration: " + "; ".join(mismatches))
+        return payload
+
+    def _embed_prepared(self, prepared: str) -> list[float]:
+        payload = {
+            "inputs": [prepared],
+            "truncate": self.contract.truncate,
+            "truncation_direction": self.contract.truncation_direction,
+            "prompt_name": None,
+            "normalize": self.contract.normalize,
+            "dimensions": self.contract.dimension,
+        }
         started_at = perf_counter()
         try:
-            response = self._client.post(
-                DEEPINFRA_EMBEDDINGS_URL,
-                headers={
-                    "Authorization": f"Bearer {self.deepinfra_api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": self.model_name,
-                    "input": texts,
-                    "encoding_format": "float",
-                },
-            )
-            response.raise_for_status()
-        except httpx.TimeoutException as exc:
+            response = self._request("POST", "/embed", json=payload)
+            data = response.json()
+        except (ValueError, httpx.HTTPError) as exc:
             logger.exception(
-                "event=embedding_failed provider=deepinfra model=%s input_count=%s reason=timeout elapsed_ms=%.2f",
-                self.model_name,
-                len(texts),
+                "event=embedding_failed provider=tei model=%s reason=request_failed elapsed_ms=%.2f",
+                self.contract.model_id,
                 _elapsed_ms(started_at),
             )
-            raise RuntimeError("Embedding provider timed out") from exc
-        except httpx.HTTPError as exc:
-            status_code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-            logger.exception(
-                "event=embedding_failed provider=deepinfra model=%s input_count=%s status_code=%s elapsed_ms=%.2f",
-                self.model_name,
-                len(texts),
-                status_code,
-                _elapsed_ms(started_at),
-            )
-            raise RuntimeError("Embedding provider request failed") from exc
+            raise RuntimeError("TEI embedding request failed") from exc
 
-        payload = response.json()
-        data = payload.get("data") or []
-        if len(data) != len(texts):
-            logger.error(
-                "event=embedding_failed provider=deepinfra model=%s input_count=%s returned_count=%s reason=count_mismatch elapsed_ms=%.2f",
-                self.model_name,
-                len(texts),
-                len(data),
-                _elapsed_ms(started_at),
-            )
-            raise RuntimeError(f"DeepInfra returned {len(data)} embeddings for {len(texts)} inputs")
-        if any("embedding" not in item for item in data):
-            logger.error(
-                "event=embedding_failed provider=deepinfra model=%s input_count=%s reason=missing_embedding elapsed_ms=%.2f",
-                self.model_name,
-                len(texts),
-                _elapsed_ms(started_at),
-            )
-            raise RuntimeError("DeepInfra embedding response did not include an embedding")
+        if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], list):
+            raise RuntimeError("TEI returned an invalid single-question embedding response")
+        return self._validate_embedding([float(value) for value in data[0]])
 
-        data = sorted(data, key=lambda item: item.get("index", 0))
-        usage = payload.get("usage") or {}
-        cost = _extract_deepinfra_cost(payload)
-        self.last_usage = EmbeddingUsage(
-            provider="deepinfra",
-            model=self.model_name,
-            input_count=len(texts),
-            prompt_tokens=usage.get("prompt_tokens"),
-            total_tokens=usage.get("total_tokens"),
-            cost=cost,
-        )
-        logger.info(
-            "event=embedding_finished provider=deepinfra model=%s input_count=%s returned_count=%s prompt_tokens=%s total_tokens=%s cost=%s elapsed_ms=%.2f",
-            self.model_name,
-            len(texts),
-            len(data),
-            self.last_usage.prompt_tokens,
-            self.last_usage.total_tokens,
-            self.last_usage.cost,
-            _elapsed_ms(started_at),
-        )
-        return [self._validate_dimension([float(value) for value in item["embedding"]]) for item in data]
+    def _request(self, method: str, path: str, **kwargs) -> httpx.Response:
+        last_error: httpx.HTTPError | None = None
+        for attempt in range(self.retry_attempts):
+            try:
+                response = self._client.request(method, f"{self.base_url}{path}", **kwargs)
+                response.raise_for_status()
+                return response
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+                last_error = exc
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code not in {429, 502, 503, 504}:
+                    raise
+                last_error = exc
 
-    def _fake_embedding(self, text: str) -> list[float]:
-        values: list[float] = []
-        counter = 0
-        while len(values) < self.dimension:
-            digest = hashlib.sha256(f"{text}:{counter}".encode("utf-8")).digest()
-            values.extend((byte / 127.5) - 1.0 for byte in digest)
-            counter += 1
-        values = values[: self.dimension]
-        norm = math.sqrt(sum(value * value for value in values)) or 1.0
-        return [value / norm for value in values]
+            if attempt + 1 < self.retry_attempts:
+                time.sleep(min(0.25 * (2**attempt), 1.0))
 
-    def _validate_dimension(self, vector: list[float]) -> list[float]:
-        if len(vector) != self.dimension:
+        assert last_error is not None
+        raise last_error
+
+    def _validate_embedding(self, vector: list[float]) -> list[float]:
+        if len(vector) != self.contract.dimension:
             raise RuntimeError(
-                f"Embedding dimension mismatch: expected {self.dimension}, got {len(vector)}"
+                f"Embedding dimension mismatch: expected {self.contract.dimension}, got {len(vector)}"
             )
+        if not all(math.isfinite(value) for value in vector):
+            raise RuntimeError("TEI returned a non-finite embedding value")
+        norm = math.sqrt(sum(value * value for value in vector))
+        if self.contract.normalize and not math.isclose(norm, 1.0, rel_tol=1e-4, abs_tol=1e-4):
+            raise RuntimeError(f"TEI returned a non-normalized embedding (L2 norm {norm:.8f})")
         return vector
 
 
 @lru_cache
 def get_embedding_service() -> EmbeddingService:
     return EmbeddingService(
-        settings.embedding_provider,
-        settings.embedding_model_name,
-        settings.embedding_dim,
-        settings.openrouter_api_key,
-        settings.deepinfra_api_key,
+        settings.tei_base_url,
+        connect_timeout_seconds=settings.tei_connect_timeout_seconds,
+        request_timeout_seconds=settings.tei_request_timeout_seconds,
+        retry_attempts=settings.tei_retry_attempts,
     )
 
 
 def _elapsed_ms(started_at: float) -> float:
     return (perf_counter() - started_at) * 1000
-
-
-def _extract_deepinfra_cost(payload: dict) -> float | None:
-    inference_status = payload.get("inference_status") or {}
-    return _float_or_none(inference_status.get("cost") or payload.get("cost"))
-
-
-def _extract_openrouter_cost(payload: dict) -> float | None:
-    usage = payload.get("usage") or {}
-    return _float_or_none(usage.get("cost") or payload.get("cost"))
-
-
-def _float_or_none(value) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None

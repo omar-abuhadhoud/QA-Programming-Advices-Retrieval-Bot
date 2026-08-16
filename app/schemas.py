@@ -30,7 +30,6 @@ class RetrievalResultResponse(BaseModel):
     end_seconds: int | None
     url: str
     semantic_score: float
-    keyword_score: float
     final_score: float
 
 

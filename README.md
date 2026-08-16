@@ -44,6 +44,10 @@ FastAPI backend plus Telegram adapter for embedding retrieval and reranking over
    will refuse to proceed until the vectors are rebuilt. Run the migration/re-index sequence
    below before starting the full stack.
 
+   Migration `0009` separates semantic compatibility from runtime configuration. CPU/GPU,
+   precision, TEI version, batching, concurrency, and thread changes no longer alter the database
+   fingerprint or require re-indexing. Only model-space changes require vector regeneration.
+
 3. To run the admin UI container as well:
 
    ```powershell

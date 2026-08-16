@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 
 @dataclass(frozen=True)
 class EmbeddingContract:
-    contract_version: str = "qwen3-question-similarity-v3"
+    semantic_contract_version: str = "qwen3-question-similarity-v1"
     model_id: str = "Qwen/Qwen3-Embedding-0.6B"
     model_revision: str = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
     tei_version: str = "1.9.3"
@@ -38,7 +38,31 @@ class EmbeddingContract:
         return f"{self.tei_image}@{self.tei_image_digest}"
 
     @property
+    def semantic_payload(self) -> dict[str, object]:
+        return {
+            "semantic_contract_version": self.semantic_contract_version,
+            "model_id": self.model_id,
+            "model_revision": self.model_revision,
+            "dimension": self.dimension,
+            "normalize": self.normalize,
+            "pooling": self.pooling,
+            "max_input_length": self.max_input_length,
+            "truncate": self.truncate,
+            "truncation_direction": self.truncation_direction,
+            "instruction": self.instruction,
+            "preprocessing_version": self.preprocessing_version,
+            "similarity_metric": self.similarity_metric,
+        }
+
+    @property
     def fingerprint(self) -> str:
+        """Fingerprint only values that determine semantic vector compatibility."""
+        payload = json.dumps(self.semantic_payload, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    @property
+    def runtime_fingerprint(self) -> str:
+        """Fingerprint the complete runtime for diagnostics, never DB compatibility."""
         payload = json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 

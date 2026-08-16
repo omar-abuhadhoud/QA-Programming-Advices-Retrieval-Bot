@@ -90,10 +90,12 @@ class EmbeddingService:
         )
         logger.info(
             "event=embedding_finished provider=tei model=%s model_revision=%s "
-            "fingerprint=%s input_count=%s request_count=%s batch_size_limit=%s elapsed_ms=%.2f",
+            "semantic_fingerprint=%s runtime_fingerprint=%s input_count=%s "
+            "request_count=%s batch_size_limit=%s elapsed_ms=%.2f",
             self.contract.model_id,
             self.contract.model_revision,
             self.contract.fingerprint,
+            self.contract.runtime_fingerprint,
             len(texts),
             request_count,
             batch_size,
@@ -111,16 +113,7 @@ class EmbeddingService:
         expected = {
             "model_id": self.contract.model_id,
             "model_sha": self.contract.model_revision,
-            "model_dtype": self.contract.dtype,
             "max_input_length": self.contract.max_input_length,
-            "max_batch_tokens": self.contract.max_batch_tokens,
-            "max_client_batch_size": self.contract.max_client_batch_size,
-            "max_concurrent_requests": self.contract.max_concurrent_requests,
-            "max_batch_requests": self.contract.effective_max_batch_requests,
-            "tokenization_workers": self.contract.tokenization_workers,
-            "auto_truncate": self.contract.server_auto_truncate,
-            "version": self.contract.tei_version,
-            "sha": self.contract.tei_git_sha,
         }
         mismatches = [
             f"{key}: expected {expected_value!r}, got {payload.get(key)!r}"

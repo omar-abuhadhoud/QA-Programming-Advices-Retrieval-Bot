@@ -144,6 +144,27 @@ def test_server_contract_is_verified() -> None:
     assert service.verify_server() == info
 
 
+def test_runtime_only_server_changes_are_accepted() -> None:
+    info = compatible_info()
+    info.update(
+        model_dtype="float16",
+        max_batch_tokens=4096,
+        max_client_batch_size=64,
+        max_concurrent_requests=128,
+        max_batch_requests=32,
+        tokenization_workers=8,
+        auto_truncate=False,
+        version="future-tei-version",
+        sha="future-tei-sha",
+    )
+    service = EmbeddingService(
+        "http://tei",
+        client=FakeClient([response(200, info, path="/info")]),
+    )
+
+    assert service.verify_server() == info
+
+
 def test_incompatible_server_contract_is_rejected() -> None:
     info = compatible_info()
     info["model_sha"] = "floating-or-wrong-revision"
@@ -170,5 +191,31 @@ def test_embedding_contract_has_resolved_native_values() -> None:
     assert EMBEDDING_CONTRACT.mkl_num_threads == 16
     assert EMBEDDING_CONTRACT.tokenization_workers == 16
     assert EMBEDDING_CONTRACT.fingerprint == (
-        "400c7aa9408a2f88437b2d9701984ec68a2e4b3fe158cabcc619273f37184d2c"
+        "65cf39f97240f34d1b48291fc60fc8f6c9f9c1aa25577fb33f2f2921ef103517"
     )
+
+
+def test_runtime_changes_do_not_change_semantic_fingerprint() -> None:
+    runtime_changed = replace(
+        EMBEDDING_CONTRACT,
+        tei_version="future-tei-version",
+        tei_git_sha="future-tei-sha",
+        tei_image="gpu-image",
+        tei_image_digest="gpu-digest",
+        dtype="float16",
+        max_client_batch_size=64,
+        max_concurrent_requests=128,
+        rayon_num_threads=8,
+        omp_num_threads=8,
+        mkl_num_threads=8,
+        tokenization_workers=8,
+    )
+
+    assert runtime_changed.fingerprint == EMBEDDING_CONTRACT.fingerprint
+    assert runtime_changed.runtime_fingerprint != EMBEDDING_CONTRACT.runtime_fingerprint
+
+
+def test_semantic_changes_change_semantic_fingerprint() -> None:
+    semantic_changed = replace(EMBEDDING_CONTRACT, model_revision="different-model-revision")
+
+    assert semantic_changed.fingerprint != EMBEDDING_CONTRACT.fingerprint

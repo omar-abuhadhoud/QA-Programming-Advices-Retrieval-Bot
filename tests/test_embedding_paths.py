@@ -103,6 +103,24 @@ def test_stored_fingerprint_mismatch_is_rejected() -> None:
         assert_embedding_configuration(Db())
 
 
+def test_runtime_metadata_mismatch_does_not_reject_stored_embeddings() -> None:
+    class Db:
+        def scalar(self, _query):
+            return stored_contract(
+                tei_version="different",
+                tei_image_digest="different",
+                dtype="float16",
+                max_client_batch_size=1,
+                max_concurrent_requests=1,
+                rayon_num_threads=1,
+                omp_num_threads=1,
+                mkl_num_threads=1,
+                tokenization_workers=1,
+            )
+
+    assert assert_embedding_configuration(Db()).ready is True
+
+
 def test_not_ready_embedding_set_is_rejected() -> None:
     class Db:
         def scalar(self, _query):

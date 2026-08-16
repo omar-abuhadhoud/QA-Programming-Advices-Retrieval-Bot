@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 
 @dataclass(frozen=True)
 class EmbeddingContract:
-    contract_version: str = "qwen3-question-similarity-v2"
+    contract_version: str = "qwen3-question-similarity-v3"
     model_id: str = "Qwen/Qwen3-Embedding-0.6B"
     model_revision: str = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
     tei_version: str = "1.9.3"
@@ -28,6 +28,10 @@ class EmbeddingContract:
     max_concurrent_requests: int = 16
     requested_max_batch_requests: int = 1
     effective_max_batch_requests: int = 4
+    rayon_num_threads: int = 16
+    omp_num_threads: int = 16
+    mkl_num_threads: int = 16
+    tokenization_workers: int = 16
 
     @property
     def image_reference(self) -> str:

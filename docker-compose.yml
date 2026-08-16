@@ -69,9 +69,9 @@ services:
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3@sha256:c26a226262ad4ff3330fb30b76653c1bb65da2fcf413b92284545a010e0a8a48
     container_name: qa-bot-tei
     environment:
-      RAYON_NUM_THREADS: "1"
-      OMP_NUM_THREADS: "1"
-      MKL_NUM_THREADS: "1"
+      RAYON_NUM_THREADS: "16"
+      OMP_NUM_THREADS: "16"
+      MKL_NUM_THREADS: "16"
       MKL_CBWR: COMPATIBLE
     command:
       - --model-id
@@ -91,7 +91,7 @@ services:
       - --max-concurrent-requests
       - "16"
       - --tokenization-workers
-      - "1"
+      - "16"
       - --auto-truncate=true
     ports:
       - "127.0.0.1:8080:80"

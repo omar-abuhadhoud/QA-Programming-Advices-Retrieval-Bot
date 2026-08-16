@@ -145,6 +145,10 @@ class EmbeddingConfiguration(Base):
     max_concurrent_requests: Mapped[int] = mapped_column(Integer, nullable=False)
     requested_max_batch_requests: Mapped[int] = mapped_column(Integer, nullable=False)
     effective_max_batch_requests: Mapped[int] = mapped_column(Integer, nullable=False)
+    rayon_num_threads: Mapped[int] = mapped_column(Integer, nullable=False)
+    omp_num_threads: Mapped[int] = mapped_column(Integer, nullable=False)
+    mkl_num_threads: Mapped[int] = mapped_column(Integer, nullable=False)
+    tokenization_workers: Mapped[int] = mapped_column(Integer, nullable=False)
     ready: Mapped[bool] = mapped_column(nullable=False, server_default="false")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False

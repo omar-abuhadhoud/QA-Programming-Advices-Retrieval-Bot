@@ -22,6 +22,7 @@ incompatible embedding space and requires a database migration plus full re-embe
 | TEI server auto-truncate | Enabled only so TEI can use the 512-token batch ceiling; every application request explicitly overrides it with `truncate=false` |
 | Instruction / prefix | None for both saved and incoming questions |
 | Client/inference batch shape | Up to 16 questions per HTTP request, bounded by 512 total batch tokens; TEI admits 16 inputs and the CPU backend executes at most 4 per inference batch |
+| CPU execution | 16 Rayon threads, 16 OpenMP threads, 16 MKL threads, and 16 tokenization workers |
 | Preprocessing | `question-normalization-v1`, described below |
 
 ## Symmetric question procedure
@@ -69,11 +70,12 @@ only embedding similarity feeds candidates to the reranker.
 
 ## Reproducibility limits
 
-This contract removes mutable model/server references, implicit prompts, silent truncation,
-unbounded client batch shape, and multi-threaded CPU execution. Batched and single-input model
+This contract removes mutable model/server references, implicit prompts, silent truncation, and
+unbounded client batch shape. CPU thread counts are pinned to the 16 logical processors assigned
+to this Docker runtime. Batched and single-input model
 execution can differ slightly because of floating-point kernel behavior. It does not promise bit-for-bit
 identity on different CPU models, instruction sets, host kernels, or future container
-runtimes. MKL compatibility mode and one execution thread reduce that risk. Rebuilding on the
+runtimes. MKL compatibility mode and pinned thread counts reduce that risk. Rebuilding on the
 same image, model revision, host class, Docker runtime, and configuration should be highly
 comparable. Any move to CUDA would be a new operational contract: GPU architecture, driver,
 CUDA kernels, Flash Attention implementation, and reduced precision can introduce small

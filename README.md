@@ -34,12 +34,12 @@ FastAPI backend plus Telegram adapter for embedding retrieval and reranking over
 
    TEI accepts up to 16 questions in one client request with a 512-token batch ceiling.
    TEI admits 16 logical inputs concurrently and its CPU backend executes up to 4 in each model
-   batch. Tokenization, Rayon model compute, OpenMP, and MKL are each configured for one CPU
-   worker/thread. Docker does not impose a CPU
+   batch. Tokenization, Rayon model compute, OpenMP, and MKL are each configured for all 16
+   logical CPU threads visible to Docker. Docker does not impose a CPU
    or memory limit, so the container can see the CPUs and memory assigned to Docker Desktop,
    although the configured model compute pools remain single-threaded.
 
-   If this upgrades a database containing saved questions, migrations `0005` and `0007`
+   If this upgrades a database containing saved questions, migrations `0005`, `0007`, and `0008`
    intentionally mark incompatible operational embedding contracts as not ready. API startup
    will refuse to proceed until the vectors are rebuilt. Run the migration/re-index sequence
    below before starting the full stack.

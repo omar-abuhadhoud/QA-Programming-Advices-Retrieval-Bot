@@ -26,7 +26,7 @@ def verify_runtime_embedding_stack() -> None:
         "event=embedding_stack_verified model=%s model_revision=%s tei_version=%s "
         "tei_sha=%s fingerprint=%s dimension=%s max_input_length=%s "
         "max_batch_tokens=%s max_client_batch_size=%s max_concurrent_requests=%s "
-        "tokenization_workers=%s",
+        "tokenization_workers=%s rayon_num_threads=%s omp_num_threads=%s mkl_num_threads=%s",
         info["model_id"],
         info["model_sha"],
         info["version"],
@@ -38,4 +38,7 @@ def verify_runtime_embedding_stack() -> None:
         info["max_client_batch_size"],
         info["max_concurrent_requests"],
         info["tokenization_workers"],
+        stored.rayon_num_threads,
+        stored.omp_num_threads,
+        stored.mkl_num_threads,
     )

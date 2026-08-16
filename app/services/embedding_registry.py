@@ -32,6 +32,10 @@ def assert_embedding_configuration(db: Session, *, require_ready: bool = True) -
         "max_concurrent_requests": EMBEDDING_CONTRACT.max_concurrent_requests,
         "requested_max_batch_requests": EMBEDDING_CONTRACT.requested_max_batch_requests,
         "effective_max_batch_requests": EMBEDDING_CONTRACT.effective_max_batch_requests,
+        "rayon_num_threads": EMBEDDING_CONTRACT.rayon_num_threads,
+        "omp_num_threads": EMBEDDING_CONTRACT.omp_num_threads,
+        "mkl_num_threads": EMBEDDING_CONTRACT.mkl_num_threads,
+        "tokenization_workers": EMBEDDING_CONTRACT.tokenization_workers,
     }
     mismatches = [
         f"{name}: expected {value!r}, got {getattr(stored, name, None)!r}"

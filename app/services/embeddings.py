@@ -117,6 +117,7 @@ class EmbeddingService:
             "max_client_batch_size": self.contract.max_client_batch_size,
             "max_concurrent_requests": self.contract.max_concurrent_requests,
             "max_batch_requests": self.contract.effective_max_batch_requests,
+            "tokenization_workers": self.contract.tokenization_workers,
             "auto_truncate": self.contract.server_auto_truncate,
             "version": self.contract.tei_version,
             "sha": self.contract.tei_git_sha,

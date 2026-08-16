@@ -29,6 +29,10 @@ def stored_contract(**overrides):
         "max_concurrent_requests": EMBEDDING_CONTRACT.max_concurrent_requests,
         "requested_max_batch_requests": EMBEDDING_CONTRACT.requested_max_batch_requests,
         "effective_max_batch_requests": EMBEDDING_CONTRACT.effective_max_batch_requests,
+        "rayon_num_threads": EMBEDDING_CONTRACT.rayon_num_threads,
+        "omp_num_threads": EMBEDDING_CONTRACT.omp_num_threads,
+        "mkl_num_threads": EMBEDDING_CONTRACT.mkl_num_threads,
+        "tokenization_workers": EMBEDDING_CONTRACT.tokenization_workers,
         "ready": True,
     }
     values.update(overrides)

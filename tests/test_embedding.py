@@ -127,6 +127,7 @@ def compatible_info() -> dict:
         "max_client_batch_size": EMBEDDING_CONTRACT.max_client_batch_size,
         "max_concurrent_requests": EMBEDDING_CONTRACT.max_concurrent_requests,
         "max_batch_requests": EMBEDDING_CONTRACT.effective_max_batch_requests,
+        "tokenization_workers": EMBEDDING_CONTRACT.tokenization_workers,
         "auto_truncate": EMBEDDING_CONTRACT.server_auto_truncate,
         "version": EMBEDDING_CONTRACT.tei_version,
         "sha": EMBEDDING_CONTRACT.tei_git_sha,
@@ -164,6 +165,10 @@ def test_embedding_contract_has_resolved_native_values() -> None:
     assert EMBEDDING_CONTRACT.max_batch_tokens == 512
     assert EMBEDDING_CONTRACT.max_client_batch_size == 16
     assert EMBEDDING_CONTRACT.max_concurrent_requests == 16
+    assert EMBEDDING_CONTRACT.rayon_num_threads == 16
+    assert EMBEDDING_CONTRACT.omp_num_threads == 16
+    assert EMBEDDING_CONTRACT.mkl_num_threads == 16
+    assert EMBEDDING_CONTRACT.tokenization_workers == 16
     assert EMBEDDING_CONTRACT.fingerprint == (
-        "93baa22afcb3b7f903ac14c4d8d3185f4c2edb69835ad0181eb5c940c37ae62c"
+        "400c7aa9408a2f88437b2d9701984ec68a2e4b3fe158cabcc619273f37184d2c"
     )

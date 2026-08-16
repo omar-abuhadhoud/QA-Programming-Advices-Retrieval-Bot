@@ -29,8 +29,8 @@ class EmbeddingService:
     """Canonical symmetric question embedding client.
 
     Every saved question and incoming question goes through ``embed_questions``.
-    Calls intentionally contain one input so vector output cannot depend on client
-    batch shape. TEI is also configured to execute at most one request per batch.
+    Multiple inputs are sent to TEI in bounded batches. Single-question retrieval
+    continues through the same request and validation path.
     """
 
     def __init__(
@@ -73,7 +73,16 @@ class EmbeddingService:
             return []
 
         started_at = perf_counter()
-        embeddings = [self._embed_prepared(self.prepare_question(text)) for text in texts]
+        prepared = [self.prepare_question(text) for text in texts]
+        batch_size = self.contract.max_client_batch_size
+        if batch_size < 1:
+            raise RuntimeError("Embedding batch size must be at least 1")
+
+        embeddings: list[list[float]] = []
+        request_count = 0
+        for start in range(0, len(prepared), batch_size):
+            embeddings.extend(self._embed_prepared_batch(prepared[start : start + batch_size]))
+            request_count += 1
         self.last_usage = EmbeddingUsage(
             provider="tei",
             model=self.contract.model_id,
@@ -81,11 +90,13 @@ class EmbeddingService:
         )
         logger.info(
             "event=embedding_finished provider=tei model=%s model_revision=%s "
-            "fingerprint=%s input_count=%s elapsed_ms=%.2f",
+            "fingerprint=%s input_count=%s request_count=%s batch_size_limit=%s elapsed_ms=%.2f",
             self.contract.model_id,
             self.contract.model_revision,
             self.contract.fingerprint,
             len(texts),
+            request_count,
+            batch_size,
             _elapsed_ms(started_at),
         )
         return embeddings
@@ -102,6 +113,7 @@ class EmbeddingService:
             "model_sha": self.contract.model_revision,
             "model_dtype": self.contract.dtype,
             "max_input_length": self.contract.max_input_length,
+            "max_batch_tokens": self.contract.max_batch_tokens,
             "max_client_batch_size": self.contract.max_client_batch_size,
             "max_concurrent_requests": self.contract.max_concurrent_requests,
             "max_batch_requests": self.contract.effective_max_batch_requests,
@@ -123,9 +135,9 @@ class EmbeddingService:
             raise RuntimeError("Incompatible TEI embedding configuration: " + "; ".join(mismatches))
         return payload
 
-    def _embed_prepared(self, prepared: str) -> list[float]:
+    def _embed_prepared_batch(self, prepared: list[str]) -> list[list[float]]:
         payload = {
-            "inputs": [prepared],
+            "inputs": prepared,
             "truncate": self.contract.truncate,
             "truncation_direction": self.contract.truncation_direction,
             "prompt_name": None,
@@ -144,9 +156,16 @@ class EmbeddingService:
             )
             raise RuntimeError("TEI embedding request failed") from exc
 
-        if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], list):
-            raise RuntimeError("TEI returned an invalid single-question embedding response")
-        return self._validate_embedding([float(value) for value in data[0]])
+        if (
+            not isinstance(data, list)
+            or len(data) != len(prepared)
+            or any(not isinstance(vector, list) for vector in data)
+        ):
+            raise RuntimeError("TEI returned an invalid batch embedding response")
+        return [
+            self._validate_embedding([float(value) for value in vector])
+            for vector in data
+        ]
 
     def _request(self, method: str, path: str, **kwargs) -> httpx.Response:
         last_error: httpx.HTTPError | None = None

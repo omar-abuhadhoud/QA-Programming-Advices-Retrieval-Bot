@@ -21,7 +21,7 @@ incompatible embedding space and requires a database migration plus full re-embe
 | Truncation | Request-level truncation disabled; over-length input is rejected, direction explicitly `right` |
 | TEI server auto-truncate | Enabled only so TEI can use the 512-token batch ceiling; every application request explicitly overrides it with `truncate=false` |
 | Instruction / prefix | None for both saved and incoming questions |
-| Client/inference batch shape | One question per HTTP request; `max_concurrent_requests=1` prevents multi-request inference batching |
+| Client/inference batch shape | Up to 16 questions per HTTP request, bounded by 512 total batch tokens; TEI admits 16 inputs and the CPU backend executes at most 4 per inference batch |
 | Preprocessing | `question-normalization-v1`, described below |
 
 ## Symmetric question procedure
@@ -44,11 +44,14 @@ application compares short questions to short questions, so applying that instru
 only one side would violate the intended symmetric space. No instruction is used on either
 side.
 
-The application forces one input per request and TEI admits one concurrent request. This
-sacrifices throughput to remove avoidable batch-shape differences and make later re-embedding
-more comparable. TEI v1.9.3's CPU backend reports an effective `max_batch_requests=4` after
-warmup even when `1` is requested; concurrency `1` prevents more than one request from reaching
-that queue, and startup verifies both the requested surrounding controls and effective value.
+The application sends lists in chunks of at most 16 inputs. TEI admits 16 concurrent logical
+inputs, allowing one client batch to enter the queue without HTTP 429 responses. The CPU backend
+supports at most four requests in each model inference batch, so TEI schedules a full client batch
+internally. The 512-token ceiling preserves the application's per-question limit and is shared
+by every inference batch. TEI v1.9.3's
+CPU backend reports an effective `max_batch_requests=4` after warmup even when `1` is requested,
+and startup verifies the client batch size, token ceiling, admission concurrency, and effective
+value.
 
 ## Storage guard
 
@@ -67,7 +70,8 @@ only embedding similarity feeds candidates to the reranker.
 ## Reproducibility limits
 
 This contract removes mutable model/server references, implicit prompts, silent truncation,
-variable client batch shape, and multi-threaded CPU execution. It does not promise bit-for-bit
+unbounded client batch shape, and multi-threaded CPU execution. Batched and single-input model
+execution can differ slightly because of floating-point kernel behavior. It does not promise bit-for-bit
 identity on different CPU models, instruction sets, host kernels, or future container
 runtimes. MKL compatibility mode and one execution thread reduce that risk. Rebuilding on the
 same image, model revision, host class, Docker runtime, and configuration should be highly

@@ -140,6 +140,7 @@ class EmbeddingConfiguration(Base):
     instruction: Mapped[str | None] = mapped_column(Text)
     preprocessing_version: Mapped[str] = mapped_column(String(128), nullable=False)
     similarity_metric: Mapped[str] = mapped_column(String(32), nullable=False)
+    max_batch_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
     max_client_batch_size: Mapped[int] = mapped_column(Integer, nullable=False)
     max_concurrent_requests: Mapped[int] = mapped_column(Integer, nullable=False)
     requested_max_batch_requests: Mapped[int] = mapped_column(Integer, nullable=False)

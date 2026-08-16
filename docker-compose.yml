@@ -85,11 +85,11 @@ services:
       - --max-batch-tokens
       - "512"
       - --max-client-batch-size
-      - "1"
+      - "16"
       - --max-batch-requests
       - "1"
       - --max-concurrent-requests
-      - "1"
+      - "16"
       - --tokenization-workers
       - "1"
       - --auto-truncate=true

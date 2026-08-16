@@ -24,11 +24,18 @@ def verify_runtime_embedding_stack() -> None:
             )
     logger.info(
         "event=embedding_stack_verified model=%s model_revision=%s tei_version=%s "
-        "tei_sha=%s fingerprint=%s dimension=%s",
+        "tei_sha=%s fingerprint=%s dimension=%s max_input_length=%s "
+        "max_batch_tokens=%s max_client_batch_size=%s max_concurrent_requests=%s "
+        "tokenization_workers=%s",
         info["model_id"],
         info["model_sha"],
         info["version"],
         info["sha"],
         stored.fingerprint,
         stored.dimension,
+        info["max_input_length"],
+        info["max_batch_tokens"],
+        info["max_client_batch_size"],
+        info["max_concurrent_requests"],
+        info["tokenization_workers"],
     )

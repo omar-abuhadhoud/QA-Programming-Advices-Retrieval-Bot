@@ -30,8 +30,8 @@ def small_contract():
     return replace(EMBEDDING_CONTRACT, dimension=2)
 
 
-def test_canonical_payload_is_explicit_and_one_question_per_request() -> None:
-    client = FakeClient([response(200, [[1.0, 0.0]]), response(200, [[0.0, 1.0]])])
+def test_canonical_payload_is_explicit_and_batches_questions() -> None:
+    client = FakeClient([response(200, [[1.0, 0.0], [0.0, 1.0]])])
     service = EmbeddingService("http://tei", contract=small_contract(), client=client)
 
     embeddings = service.embed_questions(["  Reset PASSWORD?! ", "Weather today"])
@@ -39,15 +39,7 @@ def test_canonical_payload_is_explicit_and_one_question_per_request() -> None:
     assert embeddings == [[1.0, 0.0], [0.0, 1.0]]
     assert [request[2]["json"] for request in client.requests] == [
         {
-            "inputs": ["reset password"],
-            "truncate": False,
-            "truncation_direction": "right",
-            "prompt_name": None,
-            "normalize": True,
-            "dimensions": 2,
-        },
-        {
-            "inputs": ["weather today"],
+            "inputs": ["reset password", "weather today"],
             "truncate": False,
             "truncation_direction": "right",
             "prompt_name": None,
@@ -58,6 +50,36 @@ def test_canonical_payload_is_explicit_and_one_question_per_request() -> None:
     assert service.last_usage is not None
     assert service.last_usage.provider == "tei"
     assert service.last_usage.model == EMBEDDING_CONTRACT.model_id
+
+
+def test_inputs_are_chunked_at_the_client_batch_limit() -> None:
+    contract = replace(small_contract(), max_client_batch_size=2)
+    client = FakeClient(
+        [
+            response(200, [[1.0, 0.0], [0.0, 1.0]]),
+            response(200, [[1.0, 0.0]]),
+        ]
+    )
+    service = EmbeddingService("http://tei", contract=contract, client=client)
+
+    embeddings = service.embed_questions(["one", "two", "three"])
+
+    assert embeddings == [[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]]
+    assert [request[2]["json"]["inputs"] for request in client.requests] == [
+        ["one", "two"],
+        ["three"],
+    ]
+
+
+def test_batch_response_cardinality_mismatch_is_rejected() -> None:
+    service = EmbeddingService(
+        "http://tei",
+        contract=small_contract(),
+        client=FakeClient([response(200, [[1.0, 0.0]])]),
+    )
+
+    with pytest.raises(RuntimeError, match="invalid batch embedding response"):
+        service.embed_questions(["one", "two"])
 
 
 def test_same_input_through_same_path_returns_equivalent_normalized_vectors() -> None:
@@ -101,6 +123,7 @@ def compatible_info() -> dict:
         "model_dtype": EMBEDDING_CONTRACT.dtype,
         "model_type": {"embedding": {"pooling": EMBEDDING_CONTRACT.pooling}},
         "max_input_length": EMBEDDING_CONTRACT.max_input_length,
+        "max_batch_tokens": EMBEDDING_CONTRACT.max_batch_tokens,
         "max_client_batch_size": EMBEDDING_CONTRACT.max_client_batch_size,
         "max_concurrent_requests": EMBEDDING_CONTRACT.max_concurrent_requests,
         "max_batch_requests": EMBEDDING_CONTRACT.effective_max_batch_requests,
@@ -138,6 +161,9 @@ def test_embedding_contract_has_resolved_native_values() -> None:
     assert EMBEDDING_CONTRACT.normalize is True
     assert EMBEDDING_CONTRACT.instruction is None
     assert EMBEDDING_CONTRACT.similarity_metric == "cosine"
+    assert EMBEDDING_CONTRACT.max_batch_tokens == 512
+    assert EMBEDDING_CONTRACT.max_client_batch_size == 16
+    assert EMBEDDING_CONTRACT.max_concurrent_requests == 16
     assert EMBEDDING_CONTRACT.fingerprint == (
-        "537d412d57c176a58eaa428e7b6932b7bd9921649f07e777dd08e48925f810a6"
+        "93baa22afcb3b7f903ac14c4d8d3185f4c2edb69835ad0181eb5c940c37ae62c"
     )

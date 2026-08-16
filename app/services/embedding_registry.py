@@ -27,6 +27,7 @@ def assert_embedding_configuration(db: Session, *, require_ready: bool = True) -
         "instruction": EMBEDDING_CONTRACT.instruction,
         "preprocessing_version": EMBEDDING_CONTRACT.preprocessing_version,
         "similarity_metric": EMBEDDING_CONTRACT.similarity_metric,
+        "max_batch_tokens": EMBEDDING_CONTRACT.max_batch_tokens,
         "max_client_batch_size": EMBEDDING_CONTRACT.max_client_batch_size,
         "max_concurrent_requests": EMBEDDING_CONTRACT.max_concurrent_requests,
         "requested_max_batch_requests": EMBEDDING_CONTRACT.requested_max_batch_requests,

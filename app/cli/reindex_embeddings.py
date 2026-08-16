@@ -33,14 +33,20 @@ def reindex_saved_questions() -> int:
                 raise RuntimeError("Embedding configuration changed while re-indexing")
 
             intervals = list(db.scalars(select(QuestionInterval).order_by(QuestionInterval.id)))
-            for position, interval in enumerate(intervals, start=1):
-                interval.embedding = service.embed_question(interval.question_original)
-                if position % 25 == 0:
-                    logger.info(
-                        "event=embedding_reindex_progress completed=%s total=%s",
-                        position,
-                        len(intervals),
-                    )
+            batch_size = EMBEDDING_CONTRACT.max_client_batch_size
+            for start in range(0, len(intervals), batch_size):
+                interval_batch = intervals[start : start + batch_size]
+                embeddings = service.embed_questions(
+                    [interval.question_original for interval in interval_batch]
+                )
+                for interval, embedding in zip(interval_batch, embeddings, strict=True):
+                    interval.embedding = embedding
+                logger.info(
+                    "event=embedding_reindex_progress completed=%s total=%s batch_size=%s",
+                    start + len(interval_batch),
+                    len(intervals),
+                    len(interval_batch),
+                )
 
             missing = db.scalar(
                 select(func.count(QuestionInterval.id)).where(QuestionInterval.embedding.is_(None))

@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 
 @dataclass(frozen=True)
 class EmbeddingContract:
-    contract_version: str = "qwen3-question-similarity-v1"
+    contract_version: str = "qwen3-question-similarity-v2"
     model_id: str = "Qwen/Qwen3-Embedding-0.6B"
     model_revision: str = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
     tei_version: str = "1.9.3"
@@ -23,8 +23,9 @@ class EmbeddingContract:
     instruction: str | None = None
     preprocessing_version: str = "question-normalization-v1"
     similarity_metric: str = "cosine"
-    max_client_batch_size: int = 1
-    max_concurrent_requests: int = 1
+    max_batch_tokens: int = 512
+    max_client_batch_size: int = 16
+    max_concurrent_requests: int = 16
     requested_max_batch_requests: int = 1
     effective_max_batch_requests: int = 4
 

@@ -38,15 +38,9 @@ FastAPI backend plus Telegram adapter for embedding retrieval and reranking over
    the GPU fed. A lone interactive query runs immediately, while concurrent queries are dynamically
    batched by TEI.
 
-   If this upgrades a database from before the Qwen3 migration, migration `0005` clears incompatible
-   saved vectors. API startup will refuse to proceed while any saved vector is missing. Run the
-   migration/re-index sequence below before starting the full stack.
-
-   Migrations `0009` and `0010` separate semantic compatibility from runtime configuration.
-   CPU/GPU, precision, input limits, truncation policy, TEI version, batching, concurrency, and
-   thread changes do not require re-indexing. Only model-space changes require vector regeneration.
-   Migration `0011` removes the database embedding-configuration table entirely; runtime identity
-   is verified directly against TEI instead.
+   The initial migration creates the complete Qwen3-compatible schema. Runtime identity is pinned
+   in application source and verified directly against TEI. API startup refuses to proceed while
+   any saved question is missing its embedding.
 
 3. To run the admin UI container as well:
 
@@ -117,24 +111,18 @@ FastAPI backend plus Telegram adapter for embedding retrieval and reranking over
 - `YOUTUBE_API_KEY` is required for `POST /admin/ingestion/videos`.
 - `API_KEY` is used for server-to-server backend calls such as the Telegram adapter and should be sent as `X-API-Key`.
 - `TELEGRAM_BOT_TOKEN` is required for the Telegram adapter.
-- `ASK_USER_RATE_LIMIT_PER_HOUR` limits `POST /questions/ask` per user identity, default `20`.
-- `ASK_GLOBAL_RATE_LIMIT_PER_HOUR` limits total `POST /questions/ask` calls, default `1000`.
 
-## Embedding migration and verification
+## Embedding maintenance and verification
 
-For an existing database, stop the API and run these commands in order:
+To regenerate saved question embeddings, run:
 
 ```powershell
-docker compose stop api
 docker compose up -d postgres tei
-docker compose run --rm api alembic upgrade head
 docker compose run --rm api reindex-embeddings
-docker compose up -d api
 ```
 
-The migration deletes historical user-question embeddings and their dependent retrieval and
-feedback rows. It keeps saved-question text and regenerates every saved vector atomically in
-the new 1024-dimensional Qwen3 space. There is no transformation of legacy vectors.
+Re-indexing regenerates every saved video-question vector atomically in the 1024-dimensional
+Qwen3 space. Incoming question vectors are used for retrieval and are not stored.
 
 Run the live three-question semantic smoke test with:
 
@@ -151,7 +139,6 @@ The Angular admin UI does not send backend secrets. Before exposing the admin UI
 
 - `GET /health`
 - `POST /questions/ask`
-- `POST /results/{result_id}/feedback`
 - `GET /admin/ingestion/videos`
 - `POST /admin/ingestion/videos`
 - `PUT /admin/ingestion/videos`

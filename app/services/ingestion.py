@@ -196,7 +196,6 @@ def _ingest_video_item(db: Session, item: dict, canonical_url: str) -> IngestedV
         for interval in parse_description_intervals(description)
         if normalize_text(interval.question) not in {"مقدمة", "خاتمة"}
     ]
-    normalized_questions = [normalize_text(interval.question) for interval in intervals]
     parse_elapsed_ms = _elapsed_ms(parse_started_at)
 
     embed_started_at = perf_counter()
@@ -210,11 +209,10 @@ def _ingest_video_item(db: Session, item: dict, canonical_url: str) -> IngestedV
                 video=video,
                 start_seconds=interval.start_seconds,
                 question_original=interval.question,
-                question_normalized=normalized,
                 end_seconds=interval.end_seconds,
                 embedding=embedding,
             )
-            for interval, normalized, embedding in zip(intervals, normalized_questions, embeddings, strict=True)
+            for interval, embedding in zip(intervals, embeddings, strict=True)
         ]
     )
 
@@ -266,7 +264,6 @@ def _update_video_item(db: Session, video: Video, item: dict, canonical_url: str
     unchanged_count = 0
 
     for parsed_interval in parsed_intervals:
-        normalized = normalize_text(parsed_interval.question)
         db_interval = existing_by_start.get(parsed_interval.start_seconds)
         if db_interval is None:
             db_interval = QuestionInterval(video=video, start_seconds=parsed_interval.start_seconds)
@@ -274,14 +271,12 @@ def _update_video_item(db: Session, video: Video, item: dict, canonical_url: str
             imported_count += 1
         elif (
             db_interval.question_original == parsed_interval.question
-            and db_interval.question_normalized == normalized
             and db_interval.end_seconds == parsed_interval.end_seconds
         ):
             unchanged_count += 1
             continue
 
         db_interval.question_original = parsed_interval.question
-        db_interval.question_normalized = normalized
         db_interval.end_seconds = parsed_interval.end_seconds
         intervals_to_embed.append((db_interval, parsed_interval.question))
 

@@ -17,14 +17,14 @@ class EmbeddingContract:
     normalize: bool = True
     pooling: str = "last_token"
     dtype: str = "float16"
-    max_input_length: int = 16384
+    max_input_length: int = 32768
     truncate: bool = False
-    server_auto_truncate: bool = True
+    server_auto_truncate: bool = False
     truncation_direction: str = "right"
     instruction: str | None = None
     preprocessing_version: str = "question-normalization-v1"
     similarity_metric: str = "cosine"
-    max_batch_tokens: int = 16384
+    max_batch_tokens: int = 32768
     max_client_batch_size: int = 128
     max_concurrent_requests: int = 512
     requested_max_batch_requests: int = 128

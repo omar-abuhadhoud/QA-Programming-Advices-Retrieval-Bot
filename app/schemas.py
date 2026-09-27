@@ -29,25 +29,11 @@ class RetrievalResultResponse(BaseModel):
     start_seconds: int
     end_seconds: int | None
     url: str
-    semantic_score: float
-    final_score: float
 
 
 class AskQuestionResponse(BaseModel):
-    user_question_id: int | None = None
     results: list[RetrievalResultResponse]
     message: str | None = None
-
-
-class FeedbackRequest(BaseModel):
-    user: UserIdentity
-    score: int = Field(ge=1, le=5)
-
-
-class QuestionFeedbackResponse(BaseModel):
-    feedback_id: int
-    user_question_id: int
-    score: int
 
 
 class IngestVideoRequest(BaseModel):

@@ -1,16 +1,13 @@
 import html
 
 import httpx
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import Update
 from telegram.constants import ChatAction
-from telegram.error import BadRequest
-from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 from app.core.config import settings
 from app.schemas import UserIdentity
 
-RATE_LIMIT_WINDOW_SECONDS = 60 * 60
-GLOBAL_LIMIT_MESSAGE = "الخدمة مشغولة الآن بسبب كثرة الطلبات. حاول مرة أخرى بعد قليل."
 BACKEND_UNAVAILABLE_MESSAGE = "الخدمة بطيئة حاليا. حاول مرة أخرى بعد قليل."
 
 
@@ -54,10 +51,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
                 headers=api_headers(),
                 json={"user": identity.model_dump(), "question": update.message.text, "limit": settings.retrieval_limit},
             )
-            if response.status_code == 429:
-                await update.message.reply_text(rate_limit_message_from_backend(response))
-                return
-
             response.raise_for_status()
             payload = response.json()
     except httpx.HTTPError:
@@ -73,7 +66,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.message.reply_text("لم أجد نتيجة قريبة بما يكفي. جرّب صياغة السؤال بشكل أوضح أو أكثر تحديدا.")
         return
 
-    user_question_id = payload["user_question_id"]
     text = "\n\n".join(
         (
             f'{result["rank"]}. <a href="{html.escape(result["url"], quote=True)}">'
@@ -82,59 +74,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         )
         for result in results
     )
-    keyboard = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("ما مدى فائدة هذه النتائج؟", callback_data="noop")],
-            [InlineKeyboardButton(str(score), callback_data=f"qfb:{user_question_id}:{score}") for score in range(1, 6)],
-        ]
-    )
-    await update.message.reply_html(text, reply_markup=keyboard, disable_web_page_preview=True)
-
-
-async def handle_feedback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    query = update.callback_query
-    if query is None or query.data is None:
-        return
-
-    await query.answer()
-    _, user_question_id, score = query.data.split(":")
-    identity = telegram_identity(update)
-
-    try:
-        await query.edit_message_reply_markup(reply_markup=None)
-    except BadRequest as exc:
-        if "Message is not modified" not in str(exc):
-            raise
-
-    async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.post(
-            f"{settings.backend_base_url}/questions/{user_question_id}/feedback",
-            headers=api_headers(),
-            json={"user": identity.model_dump(), "score": int(score)},
-        )
-        response.raise_for_status()
-
-
-
-async def ignore_keyboard_label(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    query = update.callback_query
-    if query is not None:
-        await query.answer()
-
-
-def rate_limit_message_from_backend(response: httpx.Response) -> str:
-    try:
-        retry_after = int(response.headers.get("Retry-After", "0"))
-    except ValueError:
-        retry_after = 0
-
-    if retry_after >= RATE_LIMIT_WINDOW_SECONDS // 2:
-        return user_limit_message()
-    return GLOBAL_LIMIT_MESSAGE
-
-
-def user_limit_message() -> str:
-    return "لقد وصلت إلى الحد المسموح من الأسئلة حاليا. حاول مرة أخرى لاحقا."
+    await update.message.reply_html(text, disable_web_page_preview=True)
 
 
 def main() -> None:
@@ -143,8 +83,6 @@ def main() -> None:
 
     application = Application.builder().token(settings.telegram_bot_token).build()
     application.add_handler(CommandHandler("start", start))
-    application.add_handler(CallbackQueryHandler(handle_feedback, pattern=r"^qfb:\d+:[1-5]$"))
-    application.add_handler(CallbackQueryHandler(ignore_keyboard_label, pattern=r"^noop$"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     application.run_polling()
 

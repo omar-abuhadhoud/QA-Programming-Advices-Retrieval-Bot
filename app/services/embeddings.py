@@ -79,14 +79,27 @@ class EmbeddingService:
             raise RuntimeError("Embedding batch size must be at least 1")
 
         embeddings: list[list[float]] = []
+        prompt_tokens = 0
+        total_tokens = 0
+        has_complete_usage = True
         request_count = 0
         for start in range(0, len(prepared), batch_size):
-            embeddings.extend(self._embed_prepared_batch(prepared[start : start + batch_size]))
+            batch_embeddings, batch_prompt_tokens, batch_total_tokens = self._embed_prepared_batch(
+                prepared[start : start + batch_size]
+            )
+            embeddings.extend(batch_embeddings)
+            if batch_prompt_tokens is None or batch_total_tokens is None:
+                has_complete_usage = False
+            else:
+                prompt_tokens += batch_prompt_tokens
+                total_tokens += batch_total_tokens
             request_count += 1
         self.last_usage = EmbeddingUsage(
             provider="tei",
             model=self.contract.model_id,
             input_count=len(texts),
+            prompt_tokens=prompt_tokens if has_complete_usage else None,
+            total_tokens=total_tokens if has_complete_usage else None,
         )
         logger.info(
             "event=embedding_finished provider=tei model=%s model_revision=%s "
@@ -113,6 +126,7 @@ class EmbeddingService:
         expected = {
             "model_id": self.contract.model_id,
             "model_sha": self.contract.model_revision,
+            "auto_truncate": self.contract.server_auto_truncate,
         }
         mismatches = [
             f"{key}: expected {expected_value!r}, got {payload.get(key)!r}"
@@ -128,19 +142,20 @@ class EmbeddingService:
             raise RuntimeError("Incompatible TEI embedding configuration: " + "; ".join(mismatches))
         return payload
 
-    def _embed_prepared_batch(self, prepared: list[str]) -> list[list[float]]:
+    def _embed_prepared_batch(
+        self,
+        prepared: list[str],
+    ) -> tuple[list[list[float]], int | None, int | None]:
         payload = {
-            "inputs": prepared,
-            "truncate": self.contract.truncate,
-            "truncation_direction": self.contract.truncation_direction,
-            "prompt_name": None,
-            "normalize": self.contract.normalize,
+            "input": prepared,
+            "model": self.contract.model_id,
+            "encoding_format": "float",
             "dimensions": self.contract.dimension,
         }
         started_at = perf_counter()
         try:
-            response = self._request("POST", "/embed", json=payload)
-            data = response.json()
+            response = self._request("POST", "/v1/embeddings", json=payload)
+            response_payload = response.json()
         except (ValueError, httpx.HTTPError) as exc:
             logger.exception(
                 "event=embedding_failed provider=tei model=%s reason=request_failed elapsed_ms=%.2f",
@@ -149,16 +164,45 @@ class EmbeddingService:
             )
             raise RuntimeError("TEI embedding request failed") from exc
 
-        if (
-            not isinstance(data, list)
-            or len(data) != len(prepared)
-            or any(not isinstance(vector, list) for vector in data)
-        ):
+        if not isinstance(response_payload, dict):
             raise RuntimeError("TEI returned an invalid batch embedding response")
-        return [
-            self._validate_embedding([float(value) for value in vector])
-            for vector in data
-        ]
+        data = response_payload.get("data")
+        if not isinstance(data, list) or len(data) != len(prepared):
+            raise RuntimeError("TEI returned an invalid batch embedding response")
+
+        indexed_embeddings: dict[int, list[float]] = {}
+        for item in data:
+            if not isinstance(item, dict):
+                raise RuntimeError("TEI returned an invalid batch embedding response")
+            index = item.get("index")
+            vector = item.get("embedding")
+            if (
+                not isinstance(index, int)
+                or isinstance(index, bool)
+                or index < 0
+                or index >= len(prepared)
+                or index in indexed_embeddings
+                or not isinstance(vector, list)
+            ):
+                raise RuntimeError("TEI returned an invalid batch embedding response")
+            indexed_embeddings[index] = self._validate_embedding([float(value) for value in vector])
+
+        if set(indexed_embeddings) != set(range(len(prepared))):
+            raise RuntimeError("TEI returned an invalid batch embedding response")
+
+        usage = response_payload.get("usage")
+        prompt_tokens = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+        total_tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
+        if not isinstance(prompt_tokens, int) or isinstance(prompt_tokens, bool):
+            prompt_tokens = None
+        if not isinstance(total_tokens, int) or isinstance(total_tokens, bool):
+            total_tokens = None
+
+        return (
+            [indexed_embeddings[index] for index in range(len(prepared))],
+            prompt_tokens,
+            total_tokens,
+        )
 
     def _request(self, method: str, path: str, **kwargs) -> httpx.Response:
         last_error: httpx.HTTPError | None = None

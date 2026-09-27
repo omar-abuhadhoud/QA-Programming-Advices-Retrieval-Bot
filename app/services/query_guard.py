@@ -56,7 +56,7 @@ def low_confidence_message(ranked: list[RankedInterval]) -> str | None:
 
     top = ranked[0]
     if settings.reranker_provider != "none":
-        if top.final_score >= settings.reranker_score_threshold:
+        if top.reranker_score >= settings.reranker_score_threshold:
             return None
         return NO_MATCH_RESPONSE
 

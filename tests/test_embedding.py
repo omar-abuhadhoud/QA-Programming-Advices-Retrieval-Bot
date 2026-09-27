@@ -18,12 +18,29 @@ class FakeClient:
         return self.responses.pop(0)
 
 
-def response(status: int, payload, path: str = "/embed") -> httpx.Response:
+def response(status: int, payload, path: str = "/v1/embeddings") -> httpx.Response:
     return httpx.Response(
         status,
         json=payload,
-        request=httpx.Request("POST" if path == "/embed" else "GET", f"http://tei{path}"),
+        request=httpx.Request("GET" if path == "/info" else "POST", f"http://tei{path}"),
     )
+
+
+def embedding_payload(
+    vectors: list[list[float]],
+    *,
+    prompt_tokens: int = 0,
+    total_tokens: int = 0,
+) -> dict:
+    return {
+        "object": "list",
+        "data": [
+            {"object": "embedding", "embedding": vector, "index": index}
+            for index, vector in enumerate(vectors)
+        ],
+        "model": EMBEDDING_CONTRACT.model_id,
+        "usage": {"prompt_tokens": prompt_tokens, "total_tokens": total_tokens},
+    }
 
 
 def small_contract():
@@ -31,7 +48,9 @@ def small_contract():
 
 
 def test_canonical_payload_is_explicit_and_batches_questions() -> None:
-    client = FakeClient([response(200, [[1.0, 0.0], [0.0, 1.0]])])
+    client = FakeClient(
+        [response(200, embedding_payload([[1.0, 0.0], [0.0, 1.0]], prompt_tokens=5, total_tokens=5))]
+    )
     service = EmbeddingService("http://tei", contract=small_contract(), client=client)
 
     embeddings = service.embed_questions(["  Reset PASSWORD?! ", "Weather today"])
@@ -39,25 +58,26 @@ def test_canonical_payload_is_explicit_and_batches_questions() -> None:
     assert embeddings == [[1.0, 0.0], [0.0, 1.0]]
     assert [request[2]["json"] for request in client.requests] == [
         {
-            "inputs": ["reset password", "weather today"],
-            "truncate": False,
-            "truncation_direction": "right",
-            "prompt_name": None,
-            "normalize": True,
+            "input": ["reset password", "weather today"],
+            "model": EMBEDDING_CONTRACT.model_id,
+            "encoding_format": "float",
             "dimensions": 2,
         },
     ]
+    assert client.requests[0][1] == "http://tei/v1/embeddings"
     assert service.last_usage is not None
     assert service.last_usage.provider == "tei"
     assert service.last_usage.model == EMBEDDING_CONTRACT.model_id
+    assert service.last_usage.prompt_tokens == 5
+    assert service.last_usage.total_tokens == 5
 
 
 def test_inputs_are_chunked_at_the_client_batch_limit() -> None:
     contract = replace(small_contract(), max_client_batch_size=2)
     client = FakeClient(
         [
-            response(200, [[1.0, 0.0], [0.0, 1.0]]),
-            response(200, [[1.0, 0.0]]),
+            response(200, embedding_payload([[1.0, 0.0], [0.0, 1.0]], prompt_tokens=2, total_tokens=2)),
+            response(200, embedding_payload([[1.0, 0.0]], prompt_tokens=1, total_tokens=1)),
         ]
     )
     service = EmbeddingService("http://tei", contract=contract, client=client)
@@ -65,17 +85,20 @@ def test_inputs_are_chunked_at_the_client_batch_limit() -> None:
     embeddings = service.embed_questions(["one", "two", "three"])
 
     assert embeddings == [[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]]
-    assert [request[2]["json"]["inputs"] for request in client.requests] == [
+    assert [request[2]["json"]["input"] for request in client.requests] == [
         ["one", "two"],
         ["three"],
     ]
+    assert service.last_usage is not None
+    assert service.last_usage.prompt_tokens == 3
+    assert service.last_usage.total_tokens == 3
 
 
 def test_batch_response_cardinality_mismatch_is_rejected() -> None:
     service = EmbeddingService(
         "http://tei",
         contract=small_contract(),
-        client=FakeClient([response(200, [[1.0, 0.0]])]),
+        client=FakeClient([response(200, embedding_payload([[1.0, 0.0]]))]),
     )
 
     with pytest.raises(RuntimeError, match="invalid batch embedding response"):
@@ -84,7 +107,9 @@ def test_batch_response_cardinality_mismatch_is_rejected() -> None:
 
 def test_same_input_through_same_path_returns_equivalent_normalized_vectors() -> None:
     vector = [math.sqrt(0.5), math.sqrt(0.5)]
-    client = FakeClient([response(200, [vector]), response(200, [vector])])
+    client = FakeClient(
+        [response(200, embedding_payload([vector])), response(200, embedding_payload([vector]))]
+    )
     service = EmbeddingService("http://tei", contract=small_contract(), client=client)
 
     first = service.embed_question("How can I reset my password?")
@@ -98,7 +123,7 @@ def test_dimension_mismatch_is_rejected() -> None:
     service = EmbeddingService(
         "http://tei",
         contract=small_contract(),
-        client=FakeClient([response(200, [[1.0, 0.0, 0.0]])]),
+        client=FakeClient([response(200, embedding_payload([[1.0, 0.0, 0.0]]))]),
     )
 
     with pytest.raises(RuntimeError, match="dimension mismatch"):
@@ -109,7 +134,7 @@ def test_non_normalized_vector_is_rejected() -> None:
     service = EmbeddingService(
         "http://tei",
         contract=small_contract(),
-        client=FakeClient([response(200, [[1.0, 1.0]])]),
+        client=FakeClient([response(200, embedding_payload([[1.0, 1.0]]))]),
     )
 
     with pytest.raises(RuntimeError, match="non-normalized"):
@@ -178,6 +203,18 @@ def test_incompatible_server_contract_is_rejected() -> None:
         service.verify_server()
 
 
+def test_v1_route_requires_server_auto_truncation_to_be_disabled() -> None:
+    info = compatible_info()
+    info["auto_truncate"] = True
+    service = EmbeddingService(
+        "http://tei",
+        client=FakeClient([response(200, info, path="/info")]),
+    )
+
+    with pytest.raises(RuntimeError, match="auto_truncate"):
+        service.verify_server()
+
+
 def test_embedding_contract_has_resolved_native_values() -> None:
     assert EMBEDDING_CONTRACT.dimension == 1024
     assert EMBEDDING_CONTRACT.pooling == "last_token"
@@ -186,7 +223,7 @@ def test_embedding_contract_has_resolved_native_values() -> None:
     assert EMBEDDING_CONTRACT.similarity_metric == "cosine"
     assert EMBEDDING_CONTRACT.dtype == "float16"
     assert EMBEDDING_CONTRACT.accelerator == "cuda"
-    assert EMBEDDING_CONTRACT.max_batch_tokens == 16384
+    assert EMBEDDING_CONTRACT.max_batch_tokens == 32768
     assert EMBEDDING_CONTRACT.max_client_batch_size == 128
     assert EMBEDDING_CONTRACT.max_concurrent_requests == 512
     assert EMBEDDING_CONTRACT.requested_max_batch_requests == 128

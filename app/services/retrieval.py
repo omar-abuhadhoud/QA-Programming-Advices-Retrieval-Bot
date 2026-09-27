@@ -10,7 +10,6 @@ from app.core.config import settings
 from app.db.models import QuestionInterval, RetrievalResult, UserQuestion
 from app.services.embeddings import get_embedding_service
 from app.services.reranker import get_reranker_service
-from app.services.text import normalize_text
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +19,7 @@ class RankedInterval:
     interval: QuestionInterval
     rank: int
     semantic_score: float
-    final_score: float
+    reranker_score: float
 
 
 @dataclass(frozen=True)
@@ -46,31 +45,25 @@ last_retrieval_decision: ContextVar[RetrievalDecision | None] = ContextVar(
 
 def retrieve_intervals(db: Session, question: str, limit: int) -> tuple[UserQuestion, list[RankedInterval]]:
     started_at = perf_counter()
-    normalized = normalize_text(question)
     embedding_started_at = perf_counter()
     embedding = get_embedding_service().embed_question(question)
     embedding_elapsed_ms = _elapsed_ms(embedding_started_at)
 
-    user_question = UserQuestion(
-        question_original=question,
-        question_normalized=normalized,
-        embedding=embedding,
-    )
+    user_question = UserQuestion(question_original=question)
 
     search_started_at = perf_counter()
-    ranked = embedding_search(db, normalized, embedding, limit)
+    ranked = embedding_search(db, question, embedding, limit)
     search_elapsed_ms = _elapsed_ms(search_started_at)
     retrieval_decision = last_retrieval_decision.get()
     logger.info(
-        "event=retrieval_finished question=%r normalized_question=%r limit=%s reranker_accepted_count=%s highest_semantic_score=%s reranker_highest_calculated_score=%s reranker_highest_score_question=%r top_accepted_rerank_score=%s embedding_elapsed_ms=%.2f search_elapsed_ms=%.2f total_elapsed_ms=%.2f",
+        "event=retrieval_finished question=%r limit=%s reranker_accepted_count=%s highest_semantic_score=%s reranker_highest_calculated_score=%s reranker_highest_score_question=%r top_accepted_rerank_score=%s embedding_elapsed_ms=%.2f search_elapsed_ms=%.2f total_elapsed_ms=%.2f",
         question,
-        normalized,
         limit,
         len(ranked),
         retrieval_decision.highest_semantic_score if retrieval_decision else None,
         retrieval_decision.highest_calculated_rerank_score if retrieval_decision else None,
         retrieval_decision.highest_rerank_question if retrieval_decision else None,
-        _top_score(ranked, "final_score"),
+        _top_score(ranked, "reranker_score"),
         embedding_elapsed_ms,
         search_elapsed_ms,
         _elapsed_ms(started_at),
@@ -78,7 +71,7 @@ def retrieve_intervals(db: Session, question: str, limit: int) -> tuple[UserQues
     return user_question, ranked
 
 
-def embedding_search(db: Session, normalized_query: str, embedding: list[float], limit: int) -> list[RankedInterval]:
+def embedding_search(db: Session, query: str, embedding: list[float], limit: int) -> list[RankedInterval]:
     started_at = perf_counter()
     candidate_limit = max(settings.reranker_candidate_limit, limit)
 
@@ -94,8 +87,8 @@ def embedding_search(db: Session, normalized_query: str, embedding: list[float],
     if not semantic_rows:
         last_retrieval_decision.set(RetrievalDecision(None, settings.reranker_score_threshold))
         logger.info(
-            "event=reranker_filter_finished normalized_query=%r limit=%s candidate_limit=%s embedding_candidate_count=0 reranker_acceptance_threshold=%s reranker_highest_calculated_score=None reranker_highest_score_question=None reranker_highest_score_passed_threshold=False reranker_accepted_count=0 highest_semantic_score=None elapsed_ms=%.2f",
-            normalized_query,
+            "event=reranker_filter_finished query=%r limit=%s candidate_limit=%s embedding_candidate_count=0 reranker_acceptance_threshold=%s reranker_highest_calculated_score=None reranker_highest_score_question=None reranker_highest_score_passed_threshold=False reranker_accepted_count=0 highest_semantic_score=None elapsed_ms=%.2f",
+            query,
             limit,
             candidate_limit,
             settings.reranker_score_threshold,
@@ -122,7 +115,7 @@ def embedding_search(db: Session, normalized_query: str, embedding: list[float],
     ordered_candidates = [intervals[interval_id] for interval_id in semantic_ids if interval_id in intervals]
     documents = [_reranker_document(interval) for interval in ordered_candidates]
     rerank_started_at = perf_counter()
-    rerank_scores = get_reranker_service().rerank(normalized_query, documents)
+    rerank_scores = get_reranker_service().rerank(query, documents)
     rerank_elapsed_ms = _elapsed_ms(rerank_started_at)
     highest_rerank = max(rerank_scores, key=lambda score: score.score, default=None)
     highest_calculated_rerank_score = highest_rerank.score if highest_rerank else None
@@ -155,12 +148,21 @@ def embedding_search(db: Session, normalized_query: str, embedding: list[float],
                 interval=interval,
                 rank=rank,
                 semantic_score=semantic_scores[interval.id],
-                final_score=rerank_score.score,
+                reranker_score=rerank_score.score,
             )
-    )
+        )
+    for item in ranked:
+        logger.info(
+            "event=retrieval_result_scored interval_id=%s rank=%s semantic_score=%s reranker_score=%s question=%r",
+            item.interval.id,
+            item.rank,
+            item.semantic_score,
+            item.reranker_score,
+            item.interval.question_original,
+        )
     logger.info(
-        "event=reranker_filter_finished normalized_query=%r limit=%s candidate_limit=%s embedding_candidate_count=%s reranker_acceptance_threshold=%s reranker_highest_calculated_score=%s reranker_highest_score_question=%r reranker_highest_score_passed_threshold=%s reranker_accepted_count=%s highest_semantic_score=%s top_accepted_rerank_score=%s rerank_elapsed_ms=%.2f elapsed_ms=%.2f",
-        normalized_query,
+        "event=reranker_filter_finished query=%r limit=%s candidate_limit=%s embedding_candidate_count=%s reranker_acceptance_threshold=%s reranker_highest_calculated_score=%s reranker_highest_score_question=%r reranker_highest_score_passed_threshold=%s reranker_accepted_count=%s highest_semantic_score=%s top_accepted_rerank_score=%s rerank_elapsed_ms=%.2f elapsed_ms=%.2f",
+        query,
         limit,
         candidate_limit,
         len(semantic_rows),
@@ -170,7 +172,7 @@ def embedding_search(db: Session, normalized_query: str, embedding: list[float],
         decision.highest_score_passed_threshold,
         len(ranked),
         highest_semantic_score,
-        _top_score(ranked, "final_score"),
+        _top_score(ranked, "reranker_score"),
         rerank_elapsed_ms,
         _elapsed_ms(started_at),
     )
@@ -184,8 +186,6 @@ def save_retrieval_results(db: Session, user_question: UserQuestion, ranked: lis
             user_question=user_question,
             interval=item.interval,
             rank=item.rank,
-            semantic_score=item.semantic_score,
-            final_score=item.final_score,
         )
         db.add(result)
         results.append(result)

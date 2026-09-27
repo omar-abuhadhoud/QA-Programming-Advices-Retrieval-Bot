@@ -12,7 +12,7 @@ services:
       - "8000:8000"
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8000/health"]
-      interval: 5s
+      interval: 1m
       timeout: 5s
       retries: 30
       start_period: 30s
@@ -61,7 +61,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U qa_bot -d qa_bot"]
-      interval: 5s
+      interval: 1m
       timeout: 5s
       retries: 10
 
@@ -91,7 +91,7 @@ services:
       - --pooling
       - last-token
       - --max-batch-tokens
-      - "16384"
+      - "32768"
       - --max-client-batch-size
       - "128"
       - --max-batch-requests
@@ -100,14 +100,14 @@ services:
       - "512"
       - --tokenization-workers
       - "16"
-      - --auto-truncate=true
+      - --auto-truncate=false
     ports:
       - "127.0.0.1:8080:80"
     volumes:
       - tei_cache:/data
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://localhost:80/health"]
-      interval: 10s
+      interval: 1m
       timeout: 5s
       retries: 30
       start_period: 10m

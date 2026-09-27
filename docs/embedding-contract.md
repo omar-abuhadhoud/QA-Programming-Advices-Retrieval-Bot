@@ -12,7 +12,7 @@ full re-embedding.
 | Model/tokenizer revision | `97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3` |
 | Native embedding dimension | `1024` (no Matryoshka truncation) |
 | Pooling | Last token (`last_token`) |
-| Output normalization | L2 normalization enabled explicitly on every `/embed` request |
+| Output normalization | L2 normalization enforced by TEI's `/v1/embeddings` route |
 | Similarity | Cosine similarity (`pgvector` cosine distance) |
 | Instruction / prefix | None for both saved and incoming questions |
 | Preprocessing | `question-normalization-v1`, described below |
@@ -28,12 +28,12 @@ compatibility. They can change without modifying or re-indexing stored vectors.
 | TEI image | `ghcr.io/huggingface/text-embeddings-inference:cuda-1.9.3` pinned by digest |
 | Backend / precision | NVIDIA CUDA on the RTX 3080 Laptop GPU, `float16`, unquantized, Flash Attention enabled by the CUDA image |
 | GPU binary | TEI Ampere (`text-embeddings-router-80`) selected explicitly for compute capability 8.6 |
-| Client/inference batch shape | Up to 128 inputs per client request; dynamic batches capped at 128 requests / 16,384 total tokens |
+| Client/inference batch shape | Up to 128 inputs per client request; dynamic batches capped at 128 requests / 32,768 total tokens |
 | Request admission | 512 logical inputs |
 | Tokenization | 16 tokenizer workers feed the GPU |
-| Maximum input length | 16,384 tokens; runtime policy, not stored-vector compatibility |
-| Request truncation | Disabled explicitly; over-length input is rejected |
-| TEI server auto-truncate | Enabled; every application request explicitly sends `truncate=false` |
+| Maximum input length | 32,768 tokens; runtime policy, not stored-vector compatibility |
+| Request truncation | Disabled; over-length input is rejected |
+| TEI server auto-truncate | Disabled because `/v1/embeddings` follows the server setting |
 
 ## Symmetric question procedure
 
@@ -56,7 +56,7 @@ only one side would violate the intended symmetric space. No instruction is used
 side.
 
 Ingestion sends all parsed questions through `embed_questions`, which chunks unusually large
-imports at 128 inputs per HTTP request. TEI then packs work dynamically within a 16,384-token
+imports at 128 inputs per HTTP request. TEI then packs work dynamically within a 32,768-token
 and 128-request inference-batch ceiling. Normal retrieval sends one question immediately for low
 latency; simultaneous users' independent requests share TEI's queue and are dynamically batched.
 The 512-request admission limit supplies backpressure without limiting ordinary batches. These
@@ -69,23 +69,16 @@ reserves the GPU through the NVIDIA runtime, and startup logs must show `FlashQw
 
 ## Runtime and storage validation
 
-The embedding contract is pinned in application source rather than duplicated in a frequently
-updated database table. API startup verifies model ID, model revision, pooling, vector dimension,
-and normalization directly against TEI and rejects any saved question with a missing vector.
-Migration `0005` historically deleted incompatible user-question vectors, cleared saved vectors,
-and changed vector width to 1024 for the Qwen3 migration.
+The embedding contract is pinned in application source rather than duplicated in a database table.
+API startup verifies model ID, model revision, pooling, vector dimension, and normalization directly
+against TEI and rejects any saved question with a missing vector. The initial migration creates
+the saved-question embedding column at the Qwen3 vector width of 1024. Incoming question vectors
+are used in memory for retrieval and are not persisted.
 
-Migration `0009` replaces the former full-runtime fingerprint with the semantic fingerprint.
-It updates metadata only: it does not delete rows, clear vectors, change `ready`, or run re-indexing.
+Re-indexing replaces all saved vectors inside one database transaction, so readers see the prior
+complete set until the replacement set commits; failures roll the transaction back.
 
-Migration `0010` narrows that semantic fingerprint to vector-space identity and records the CUDA
-runtime metadata. It also leaves every saved and user-question vector and the `ready` flag untouched.
-
-Migration `0011` drops `embedding_configuration`. It does not touch either embedding column or any
-question row. Re-indexing replaces all saved vectors inside one database transaction, so readers
-see the prior complete set until the replacement set commits; failures roll the transaction back.
-
-No approximate vector index existed before this migration, and none is introduced. Search
+No approximate vector index is created. Search
 uses full pgvector cosine ordering, so there is no ANN index to rebuild. Candidate generation
 does not use token equality, SQL `LIKE`, trigram similarity, or any other keyword signal;
 only embedding similarity feeds candidates to the reranker.

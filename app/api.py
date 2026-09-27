@@ -12,21 +12,18 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.logging import configure_logging
-from app.db.models import UserQuestion, Video
+from app.db.models import Video
 from app.db.session import get_db
 from app.schemas import (
     AdminVideoResponse,
     AskQuestionRequest,
     AskQuestionResponse,
-    FeedbackRequest,
     HealthResponse,
     IngestVideoRequest,
     IngestVideoResponse,
     IngestedVideoResponse,
-    QuestionFeedbackResponse,
     RetrievalResultResponse,
 )
-from app.services.feedback import save_question_feedback
 from app.services.embedding_runtime import verify_runtime_embedding_stack
 from app.services.ingestion import VideoAlreadyIngestedError, VideoNotIngestedError, ingest_video_url, update_video_url
 from app.services.query_guard import low_confidence_message
@@ -176,11 +173,11 @@ def ask_question(
             retrieval_decision.highest_rerank_question if retrieval_decision else None,
             retrieval_decision.highest_score_passed_threshold if retrieval_decision else None,
             retrieval_decision.highest_semantic_score if retrieval_decision else None,
-            _top_score(ranked, "final_score"),
+            _top_score(ranked, "reranker_score"),
             payload.question,
             _elapsed_ms(started_at),
         )
-        return AskQuestionResponse(user_question_id=user_question.id, results=[], message=message)
+        return AskQuestionResponse(results=[], message=message)
 
     results = save_retrieval_results(db, user_question, ranked)
     db.commit()
@@ -196,13 +193,12 @@ def ask_question(
         retrieval_decision.highest_rerank_question if retrieval_decision else None,
         retrieval_decision.highest_score_passed_threshold if retrieval_decision else None,
         retrieval_decision.highest_semantic_score if retrieval_decision else None,
-        _top_score(ranked, "final_score"),
+        _top_score(ranked, "reranker_score"),
         payload.question,
         _elapsed_ms(started_at),
     )
 
     return AskQuestionResponse(
-        user_question_id=user_question.id,
         results=[
             RetrievalResultResponse(
                 result_id=result.id,
@@ -214,62 +210,9 @@ def ask_question(
                 start_seconds=result.interval.start_seconds,
                 end_seconds=result.interval.end_seconds,
                 url=_timestamp_url(result.interval.video.youtube_video_id, result.interval.start_seconds),
-                semantic_score=result.semantic_score,
-                final_score=result.final_score,
             )
             for result in results
         ],
-    )
-
-
-@app.post(
-    "/questions/{user_question_id}/feedback",
-    response_model=QuestionFeedbackResponse,
-    dependencies=[Depends(require_api_key)],
-)
-def submit_question_feedback(
-    user_question_id: int,
-    payload: FeedbackRequest,
-    request: Request,
-    db: Session = Depends(get_db),
-) -> QuestionFeedbackResponse:
-    request_id = getattr(request.state, "request_id", "-")
-    try:
-        feedback = save_question_feedback(db, user_question_id, payload.user, payload.score)
-    except LookupError as exc:
-        api_logger.warning(
-            "event=feedback_rejected request_id=%s user_question_id=%s user_source=%s external_user_id=%s score=%s reason=not_found",
-            request_id,
-            user_question_id,
-            payload.user.source,
-            payload.user.external_user_id,
-            payload.score,
-        )
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except PermissionError as exc:
-        api_logger.warning(
-            "event=feedback_rejected request_id=%s user_question_id=%s user_source=%s external_user_id=%s score=%s reason=forbidden",
-            request_id,
-            user_question_id,
-            payload.user.source,
-            payload.user.external_user_id,
-            payload.score,
-        )
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-
-    api_logger.info(
-        "event=feedback_saved request_id=%s feedback_id=%s user_question_id=%s user_source=%s external_user_id=%s score=%s",
-        request_id,
-        feedback.id,
-        feedback.user_question_id,
-        payload.user.source,
-        payload.user.external_user_id,
-        feedback.score,
-    )
-    return QuestionFeedbackResponse(
-        feedback_id=feedback.id,
-        user_question_id=feedback.user_question_id,
-        score=feedback.score,
     )
 
 

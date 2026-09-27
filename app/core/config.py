@@ -38,8 +38,6 @@ class Settings(BaseSettings):
     backend_base_url: str = "http://localhost:8000"
     cors_origins: list[str] = ["http://localhost:4200", "http://127.0.0.1:4200"]
     retrieval_limit: int = 3
-    ask_user_rate_limit_per_hour: int = 20
-    ask_global_rate_limit_per_hour: int = 1000
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

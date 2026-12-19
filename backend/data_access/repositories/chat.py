@@ -8,17 +8,16 @@ from backend.data_access.models import ChatSession, ChatTurn
 SESSION_SORT_COLUMNS = {"last_active_at": ChatSession.last_active_at, "created_at": ChatSession.created_at}
 
 
-def list_sessions(db: Session, user_id: int, *, sort_by: str, descending: bool, limit: int) -> list[ChatSession]:
+def list_sessions(
+    db: Session, user_id: int, *, sort_by: str, descending: bool, limit: int,
+    offset: int = 0, q: str = "",
+) -> list[ChatSession]:
     column = SESSION_SORT_COLUMNS[sort_by]
     order = [column.desc(), ChatSession.id.desc()] if descending else [column.asc(), ChatSession.id.asc()]
-    return list(
-        db.scalars(
-            select(ChatSession)
-            .where(ChatSession.user_id == user_id, ChatSession.is_deleted.is_(False))
-            .order_by(*order)
-            .limit(limit)
-        )
-    )
+    query = select(ChatSession).where(ChatSession.user_id == user_id, ChatSession.is_deleted.is_(False))
+    if q.strip():
+        query = query.where(ChatSession.title.icontains(q.strip(), autoescape=True))
+    return list(db.scalars(query.order_by(*order).offset(offset).limit(limit)))
 
 
 def create_session(db: Session, user_id: int) -> ChatSession:
@@ -38,8 +37,8 @@ def get_session(db: Session, user_id: int, session_id: int) -> ChatSession | Non
     )
 
 
-def add_turn(db: Session, session: ChatSession, question: str, answer: str) -> ChatTurn:
-    turn = ChatTurn(session_id=session.id, question=question, answer=answer)
+def add_turn(db: Session, session: ChatSession, question: str, answer: str, *, sources: list[dict]) -> ChatTurn:
+    turn = ChatTurn(session_id=session.id, question=question, answer=answer, sources=sources)
     db.add(turn)
     session.last_active_at = func.now()
     if session.title is None:

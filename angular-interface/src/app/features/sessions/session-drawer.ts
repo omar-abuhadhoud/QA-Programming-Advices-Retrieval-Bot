@@ -1,19 +1,20 @@
-import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 
-import { ChatSession } from '../../core/models';
+import { SessionSummary } from '../../core/models';
+import { Retry } from '../../ui/retry';
 import { Icon } from '../../ui/icon';
 import { SessionItem } from './session-item';
 
 interface SessionGroup {
   label: string;
-  sessions: ChatSession[];
+  sessions: SessionSummary[];
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 @Component({
   selector: 'app-session-drawer',
-  imports: [Icon, SessionItem],
+  imports: [Icon, SessionItem, Retry],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
     :host {
@@ -57,7 +58,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
     .group-label { margin: 0.875rem 0.75rem 0.375rem; font-size: 0.75rem; font-weight: 500; color: var(--text-muted); }
     .group-label:first-child { margin-top: 0; }
     .empty { margin: 0.5rem 0.75rem; font-size: 0.875rem; line-height: 1.7; color: var(--text-muted); }
-    .retry { border: 0; padding: 0; background: none; color: var(--accent-text); text-decoration: underline; font-size: inherit; }
+    .more { border: 0; background: transparent; color: var(--accent-text); padding: .5rem; }
     .settings {
       display: flex;
       align-items: center;
@@ -79,52 +80,54 @@ const DAY_MS = 24 * 60 * 60 * 1000;
     <label class="search">
       <app-icon name="search" />
       <span class="visually-hidden">ابحث بالمحادثات</span>
-      <input type="search" placeholder="ابحث بالمحادثات" [value]="query()" (input)="query.set($any($event.target).value)" />
+      <input type="search" maxlength="200" placeholder="ابحث بالمحادثات" [value]="query()" (input)="search.emit($any($event.target).value)" />
     </label>
 
     <nav class="list" aria-labelledby="sessions-title">
       @for (group of groups(); track group.label) {
         <p class="group-label">{{ group.label }}</p>
         @for (session of group.sessions; track session.id) {
-          <app-session-item [title]="session.title" [active]="session.id === activeId()" (choose)="choose.emit(session.id)" />
+          <app-session-item [title]="session.title" [active]="session.id === activeId()" (choose)="choose.emit(session)" />
         }
-      } @empty {
-        @if (loadError()) {
-          <p class="empty" role="alert">ما قدرنا نجيب محادثاتك. <button type="button" class="retry" (click)="retry.emit()">جرّب مرة ثانية</button></p>
-        } @else {
+      }
+      @if (listing()) {
+        <p class="empty" role="status">بنحمّل المحادثات…</p>
+      } @else if (loadError()) {
+        <app-retry message="ما قدرنا نجيب محادثاتك." (retry)="retry.emit()" />
+      } @else if (more()) {
+        <button class="more" type="button" (click)="retry.emit()">عرض المزيد</button>
+      } @else if (!sessions().length) {
         <p class="empty">{{ query() ? 'ما في محادثات بتطابق بحثك.' : 'لسا ما سألت أي سؤال. محادثاتك بتظهر هون.' }}</p>
-        }
       }
     </nav>
 
     <!-- Placeholder: the settings page is not built yet, so this button does nothing on purpose. -->
-    <button type="button" class="settings" (click)="openSettings.emit()">
+    <button type="button" class="settings" disabled title="قريبًا">
       <app-icon name="settings" />
       الإعدادات
     </button>
   `
 })
 export class SessionDrawer {
-  readonly sessions = input.required<ChatSession[]>();
+  readonly sessions = input.required<SessionSummary[]>();
   readonly activeId = input<number | null>(null);
   readonly loadError = input(false);
-  readonly choose = output<number>();
+  readonly choose = output<SessionSummary>();
   readonly retry = output<void>();
-  readonly openSettings = output<void>();
+  readonly listing = input(false);
+  readonly more = input(false);
+  readonly search = output<string>();
 
-  protected readonly query = signal('');
+  readonly query = input('');
 
   protected readonly groups = computed<SessionGroup[]>(() => {
-    const query = this.query().trim().toLowerCase();
-    const matching = this.sessions().filter((session) => !query || session.title.toLowerCase().includes(query));
-
     const startOfToday = new Date().setHours(0, 0, 0, 0);
     const buckets: SessionGroup[] = [
       { label: 'اليوم', sessions: [] },
       { label: 'آخر ٧ أيام', sessions: [] },
       { label: 'أقدم', sessions: [] }
     ];
-    for (const session of [...matching].sort((a, b) => b.updatedAt - a.updatedAt)) {
+    for (const session of this.sessions()) {
       const index = session.updatedAt >= startOfToday ? 0 : session.updatedAt >= startOfToday - 6 * DAY_MS ? 1 : 2;
       buckets[index].sessions.push(session);
     }

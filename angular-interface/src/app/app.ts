@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, signal, viewChild } from '@angular/core';
 
+import { SessionSummary } from './core/models';
 import { ChatStore } from './core/chat-store.service';
 import { ThemeService } from './core/theme.service';
 import { ChatPage } from './features/chat/chat-page';
@@ -78,7 +79,10 @@ import { NavRail } from './layout/nav-rail';
           [loadError]="store.sessionsError()"
           (choose)="openSession($event)"
           (retry)="store.loadSessions()"
-          (openSettings)="openSettings()"
+          [listing]="store.listing()"
+          [more]="store.more()"
+          [query]="store.query()"
+          (search)="store.search($event)"
         />
       }
     </div>
@@ -98,13 +102,9 @@ export class App {
     this.chatPage().focusComposer();
   }
 
-  protected openSession(id: number): void {
-    this.store.select(id);
+  protected openSession(session: SessionSummary): void {
+    this.store.select(session);
     this.closeDrawerOnSmallScreens();
-  }
-
-  protected openSettings(): void {
-    // Intentionally empty: the settings page is planned but not built yet.
   }
 
   private closeDrawerOnSmallScreens(): void {

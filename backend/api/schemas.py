@@ -45,6 +45,7 @@ class ChatTurnResponse(BaseModel):
     id: int
     question: str
     answer: str
+    sources: list[ChatSourceResponse] = Field(default_factory=list)
     created_at: datetime
 
 

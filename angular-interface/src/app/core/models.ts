@@ -25,6 +25,7 @@ export interface ApiTurn {
   id: number;
   question: string;
   answer: string;
+  sources?: ChatSource[];
   created_at: string;
 }
 
@@ -37,21 +38,25 @@ export interface TurnsPage {
 
 /** One question and what came back for it. */
 export interface ChatTurn {
-  /** Server turn id, or a client id while the reply is pending. */
+  /** Server id for history, stable local id for messages sent in this visit. */
   id: string;
   question: string;
   status: 'pending' | 'done' | 'error';
   answer: string | null;
-  /** Only known for answers received in this visit: saved turns keep the answer text only. */
   sources: ChatSource[];
   /** A client-side error message. */
   message: string | null;
 }
 
-export interface ChatSession {
+export interface SessionSummary {
+  updatedAt: number;
   id: number;
   title: string;
-  updatedAt: number;
+}
+
+export interface ChatSession extends SessionSummary {
+  loading: boolean;
+  loadError: boolean;
   turns: ChatTurn[];
   /** Whether its saved turns were fetched yet. */
   loaded: boolean;

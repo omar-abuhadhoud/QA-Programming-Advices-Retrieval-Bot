@@ -49,11 +49,20 @@ def create_chat_session(user: User = Depends(current_user), db: Session = Depend
 def list_chat_sessions(
     sort_by: Literal["last_active_at", "created_at"] = "last_active_at",
     order: Literal["desc", "asc"] = "desc",
+    offset: int = Query(default=0, ge=0),
+    q: str = Query(default="", max_length=200),
     limit: int = Query(default=20, ge=1, le=100),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> list[ChatSession]:
-    return chat_repo.list_sessions(db, user.id, sort_by=sort_by, descending=order == "desc", limit=limit)
+    return chat_repo.list_sessions(db, user.id, sort_by=sort_by, descending=order == "desc", limit=limit, offset=offset, q=q)
+
+
+@router.get("/chat/sessions/{session_id}", response_model=ChatSessionResponse)
+def get_chat_session(
+    session_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> ChatSession:
+    return _session_or_404(db, user, session_id)
 
 
 @router.get("/chat/sessions/{session_id}/turns", response_model=ChatTurnsPage)
@@ -102,17 +111,7 @@ def chat(payload: ChatRequest, user: User = Depends(current_user), db: Session =
     except RuntimeError as exc:
         logger.exception("event=chat_failed message=%r", payload.message)
         raise HTTPException(status_code=502, detail=f"Could not answer: {exc}") from exc
-    chat_repo.add_turn(db, session, payload.message, reply.answer)
-    db.commit()
-    logger.info(
-        "event=chat_answered session_id=%s history_turns=%s sources=%s reasoning_effort=%s elapsed_ms=%.2f",
-        session.id,
-        len(history),
-        len(reply.sources),
-        payload.config.reasoning_effort or settings.llm_reasoning_effort or None,
-        (time.perf_counter() - started_at) * 1000,
-    )
-    return ChatResponse(
+    response = ChatResponse(
         session_id=session.id,
         answer=reply.answer,
         sources=[
@@ -127,6 +126,17 @@ def chat(payload: ChatRequest, user: User = Depends(current_user), db: Session =
             for item in reply.sources
         ],
     )
+    chat_repo.add_turn(db, session, payload.message, reply.answer, sources=[item.model_dump() for item in response.sources])
+    db.commit()
+    logger.info(
+        "event=chat_answered session_id=%s history_turns=%s sources=%s reasoning_effort=%s elapsed_ms=%.2f",
+        session.id,
+        len(history),
+        len(reply.sources),
+        payload.config.reasoning_effort or settings.llm_reasoning_effort or None,
+        (time.perf_counter() - started_at) * 1000,
+    )
+    return response
 
 
 def _session_or_404(db: Session, user: User, session_id: int) -> ChatSession:

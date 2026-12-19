@@ -9,8 +9,12 @@ import { ApiSession, ChatResponse, TurnsPage } from './models';
 export class ChatApi {
   private readonly http = inject(HttpClient);
 
-  sessions(limit = 50): Observable<ApiSession[]> {
-    return this.http.get<ApiSession[]>('/api/chat/sessions', { params: { limit } });
+  sessions(offset: number, q: string, limit: number): Observable<ApiSession[]> {
+    return this.http.get<ApiSession[]>('/api/chat/sessions', { params: { limit, offset, q } });
+  }
+
+  session(id: number): Observable<ApiSession> {
+    return this.http.get<ApiSession>(`/api/chat/sessions/${id}`);
   }
 
   turns(sessionId: number, before: number | null = null): Observable<TurnsPage> {

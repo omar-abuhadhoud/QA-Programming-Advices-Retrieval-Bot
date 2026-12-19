@@ -75,7 +75,7 @@ def test_chat_endpoint_returns_the_answer_with_its_sources(monkeypatch):
     session = SimpleNamespace(id=7)
     saved = []
     monkeypatch.setattr(chat_router.chat_repo, "get_session", lambda _db, user_id, sid: session if sid == 7 else None)
-    monkeypatch.setattr(chat_router.chat_repo, "add_turn", lambda _db, s, q, a: saved.append((s.id, q, a)))
+    monkeypatch.setattr(chat_router.chat_repo, "add_turn", lambda _db, s, q, a, sources: saved.append((s.id, q, a, sources)))
     monkeypatch.setattr(chat_router.chat_repo, "create_session", lambda _db, user_id: SimpleNamespace(id=9))
     app.dependency_overrides[get_db] = lambda: SimpleNamespace(commit=lambda: None)
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=1)
@@ -90,7 +90,8 @@ def test_chat_endpoint_returns_the_answer_with_its_sources(monkeypatch):
     finally:
         app.dependency_overrides.clear()
 
-    assert saved == [(7, "hi", "answer"), (9, "hello", "answer")]
+    sources = response.json()["sources"]
+    assert saved == [(7, "hi", "answer", sources), (9, "hello", "answer", sources)]
     # The session's last turns reach the model oldest first; a new session has none.
     assert seen_history == [[("q1", "a1"), ("q2", "a2")], []]
     assert new_session.json()["session_id"] == 9
@@ -112,3 +113,28 @@ def test_chat_endpoint_returns_the_answer_with_its_sources(monkeypatch):
         ],
     }
     assert bad.status_code == 422
+
+
+def test_session_search_paging_and_saved_sources():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from backend.data_access.models import ChatSession, ChatTurn
+
+    engine = create_engine("sqlite://")
+    ChatSession.__table__.create(engine)
+    ChatTurn.__table__.create(engine)
+    repo = chat_router.chat_repo
+    with Session(engine) as db:
+        session = repo.create_session(db, 1)
+        sources = [dict(interval_id=7, question="q", video_title="video", url="https://example.org",
+                        start_seconds=42, semantic_score=0.5)]
+        repo.add_turn(db, session, "old 20%", "answer", sources=sources)
+        db.add_all([ChatSession(user_id=1, title="new"), ChatSession(user_id=2, title="20%"),
+                    ChatSession(user_id=1, title="20%", is_deleted=True)])
+        db.commit()
+        options = dict(sort_by="created_at", descending=True, limit=1)
+        assert repo.list_sessions(db, 1, **options, offset=1) == [session]
+        assert repo.list_sessions(db, 1, **options, q="%") == [session]
+        page = chat_router.list_chat_turns(session.id, None, 10, SimpleNamespace(id=1), db)
+        assert page.turns[0].sources[0].model_dump() == sources[0]

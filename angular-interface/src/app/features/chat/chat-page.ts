@@ -1,14 +1,17 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  NgZone,
   ElementRef,
   afterRenderEffect,
   inject,
   viewChild
 } from '@angular/core';
 
+import { Retry } from '../../ui/retry';
 import { ChatStore } from '../../core/chat-store.service';
 import { ChatComposer } from './chat-composer';
+import { TurnViewport } from './turn-viewport';
 import { ChatTurnView } from './chat-turn';
 
 /** Real questions from the live sessions; choosing one fills the box, it does not send it. */
@@ -21,7 +24,7 @@ const SUGGESTIONS = [
 
 @Component({
   selector: 'app-chat-page',
-  imports: [ChatComposer, ChatTurnView],
+  imports: [ChatComposer, ChatTurnView, Retry, TurnViewport],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
     /* Side margins are a share of the chat area, so the text column breathes on wide screens. */
@@ -47,18 +50,15 @@ const SUGGESTIONS = [
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 2.5rem var(--gutter) 1rem; }
-    .column { width: 100%; max-width: 48rem; margin-inline: auto; }
-    /* One container holds the whole conversation of a session. */
+    .scroll { overflow-anchor: none; position: relative; flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 2.5rem var(--gutter) 1rem; }
+    .column { width: 100%; max-width: var(--chat-content-width); margin-inline: auto; }
     .turns {
       display: flex;
       flex-direction: column;
-      gap: 2rem;
-      padding: clamp(1rem, 3%, 1.75rem);
-      border-radius: var(--radius-lg);
-      border: 1px solid var(--border);
-      background: var(--surface);
+      gap: 3rem;
+      padding-block-end: 1rem;
     }
+    .older, .status { min-height: 2.75rem; display: grid; place-items: center; }
     .older {
       align-self: center;
       padding: 0.5rem 1rem;
@@ -100,7 +100,7 @@ const SUGGESTIONS = [
     .composer { position: relative; flex: none; padding: 0.75rem var(--gutter) 1rem; border-top: 1px solid var(--border); background: var(--surface); }
     @media (max-width: 640px) {
       .scroll { padding-top: 1rem; }
-      .turns { padding: 0.75rem; gap: 1.5rem; }
+      .turns { gap: 2.25rem; }
       .welcome h1 { font-size: 1.875rem; }
     }
   `,
@@ -110,17 +110,19 @@ const SUGGESTIONS = [
       <h2>{{ store.activeSession()?.title || store.activeSession()?.turns?.[0]?.question || 'محادثة جديدة' }}</h2>
     </header>
 
-    <div class="scroll" #scroll>
-      <div class="column" [class.welcome]="!store.activeSession()">
+    <div class="scroll" appTurnViewport #scroll>
+      <div #column class="column" [class.welcome]="!store.activeSession()">
         @if (store.activeSession(); as session) {
           <div class="turns">
-            @if (store.loadingTurns()) {
+            @if (session.loading) {
               <p class="status" role="status">بنحمّل المحادثة…</p>
+            } @else if (session.loadError) {
+              <app-retry message="ما قدرنا نحمّل الرسائل." (retry)="loadHistory()" />
             } @else if (session.nextBefore !== null) {
-              <button type="button" class="older" (click)="store.loadOlder()">اعرض الأسئلة الأقدم</button>
+              <button type="button" class="older" (click)="loadHistory()">اعرض الأسئلة الأقدم</button>
             }
             @for (turn of session.turns; track turn.id) {
-              <app-chat-turn [turn]="turn" />
+              <app-chat-turn [turn]="turn" [virtual]="session.turns.length > 30" />
             }
           </div>
         } @else {
@@ -137,7 +139,7 @@ const SUGGESTIONS = [
 
     <div class="composer">
       <div class="column">
-        <app-chat-composer [busy]="store.isAsking()" (ask)="store.ask($event)" />
+        <app-chat-composer [(text)]="store.text" [blocked]="store.blocked()" [busy]="store.isAsking()" (ask)="store.ask($event)" />
       </div>
     </div>
   `
@@ -148,12 +150,86 @@ export class ChatPage {
   private readonly scroll = viewChild.required<ElementRef<HTMLElement>>('scroll');
   protected readonly composer = viewChild.required(ChatComposer);
 
+  private readonly zone = inject(NgZone);
+  private readonly column = viewChild.required<ElementRef<HTMLElement>>('column');
+
+  private anchor: HTMLElement | null = null;
+  private anchorOffset = 0;
+
+  protected loadHistory(): void {
+    // Capture before replacing the button. Markdown can resize again after render.
+    this.anchor = this.scroll().nativeElement.querySelector('app-chat-turn');
+    this.anchorOffset = this.anchor?.offsetTop ?? 0;
+    this.store.loadTurns();
+  }
+
   constructor() {
-    // Keep the newest turn in view whenever the conversation changes.
+    let following = true;
+    let compensatedTop = -1;
+    let previousId: number | null = null;
+    let lastTurn: string | undefined;
+    const preserveAnchor = (el: HTMLElement) => {
+      if (!this.anchor?.isConnected) return;
+      const offset = this.anchor.offsetTop;
+      if (offset !== this.anchorOffset) {
+        const before = el.scrollTop;
+        el.scrollTop += offset - this.anchorOffset;
+        compensatedTop = el.scrollTop;
+        this.anchorOffset += compensatedTop - before;
+      }
+    };
+
+    afterRenderEffect(onCleanup => {
+      const el = this.scroll().nativeElement;
+      const content = this.column().nativeElement;
+      const onScroll = () => {
+        following = el.scrollHeight - el.clientHeight - el.scrollTop < 48;
+      };
+      // Re-anchor once scrolling stops, so a later resize keeps the current row in view.
+      const rememberVisibleTurn = () => {
+        // A correction after prepending is not a new reading position.
+        if (following || !lastTurn || el.scrollTop === compensatedTop) return;
+        const rect = el.getBoundingClientRect();
+        const row = document.elementFromPoint(rect.left + rect.width / 2, rect.top + 40)
+          ?.closest<HTMLElement>('app-chat-turn');
+        if (row && el.contains(row)) {
+          this.anchor = row;
+          this.anchorOffset = row.offsetTop;
+        }
+      };
+      // Listen outside Angular so scrolling never schedules change detection.
+      this.zone.runOutsideAngular(() => {
+        el.addEventListener('scroll', onScroll, { passive: true });
+        el.addEventListener('scrollend', rememberVisibleTurn);
+        const observer = new ResizeObserver(() => {
+          if (following && lastTurn) el.scrollTop = el.scrollHeight;
+          else preserveAnchor(el);
+        });
+        observer.observe(content);
+        observer.observe(el);
+        onCleanup(() => {
+          el.removeEventListener('scroll', onScroll);
+          el.removeEventListener('scrollend', rememberVisibleTurn);
+          observer.disconnect();
+        });
+      });
+    });
+
     afterRenderEffect(() => {
-      this.store.activeSession();
-      const element = this.scroll().nativeElement;
-      element.scrollTop = element.scrollHeight;
+      const session = this.store.activeSession();
+      const el = this.scroll().nativeElement;
+      const last = session?.turns.at(-1)?.id;
+      const id = session?.id ?? null;
+      const switched = id !== previousId && (!last || last !== lastTurn);
+      if (switched || last !== lastTurn) {
+        following = true;
+        el.scrollTop = session ? el.scrollHeight : 0;
+        this.anchor = null;
+      } else if (!following) {
+        preserveAnchor(el);
+      }
+      previousId = id;
+      lastTurn = last;
     });
   }
 

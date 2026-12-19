@@ -9,8 +9,6 @@ class Settings(BaseSettings):
     tei_connect_timeout_seconds: float = 5.0
     tei_request_timeout_seconds: float = 60.0
     tei_retry_attempts: int = 3
-    llm_classifier_model_name: str = "openai/gpt-4.1-nano"
-    llm_classifier_max_tokens: int = 16
     reranker_provider: str = "deepinfra"
     reranker_model_name: str = "Qwen/Qwen3-Reranker-0.6B"
     reranker_instruction: str = "retrieve relevant passages that are similar to the query"
@@ -38,10 +36,44 @@ class Settings(BaseSettings):
     backend_base_url: str = "http://localhost:8000"
     cors_origins: list[str] = ["http://localhost:4200", "http://127.0.0.1:4200"]
     retrieval_limit: int = 3
+    # Which adapter in backend/integrations/llm writes answers: "openai_compatible" or "none".
+    # openai_compatible works with any OpenAI-format API, e.g. DeepInfra
+    # (https://api.deepinfra.com/v1/openai) or OpenRouter (https://openrouter.ai/api/v1).
+    llm_provider: str = "none"
+    llm_base_url: str = "https://api.deepinfra.com/v1/openai"
+    llm_api_key: str = ""
+    llm_model: str = ""
+    llm_temperature: float = 0.2
+    llm_max_tokens: int = 800
+    llm_timeout_seconds: float = 60.0
+    # How much the model thinks before answering, as the provider's reasoning effort
+    # (OpenRouter: none, minimal, low, medium, high, xhigh, max). Empty: the model's default.
+    llm_reasoning_effort: str = ""
+    # Room for the refined answer: the longest transcripts are a few thousand words.
+    refinement_max_tokens: int = 6000
+    # Refinement calls in flight at once, one record per call.
+    refinement_concurrency: int = 5
+    # Chat: how many retrieved records the model answers from, and its output limit (thinking included).
+    chat_top_k: int = 5
+    chat_max_tokens: int = 10000
+    # Which adapter in backend/integrations/embeddings embeds records: "openai_compatible" or "tei".
+    embedding_provider: str = "tei"
+    embedding_base_url: str = "https://api.deepinfra.com/v1/openai"
+    embedding_api_key: str = ""
+    embedding_model: str = "Qwen/Qwen3-Embedding-8B"
+    embedding_request_batch_size: int = 64
+    embedding_timeout_seconds: float = 60.0
+    # Questions per batch in the embedding job; each batch is saved before the next.
+    embedding_job_batch_size: int = 128
+    # Check at API startup that the embedding provider serves the expected model. Turn off to run without it.
+    verify_embeddings_on_startup: bool = True
     # Which adapter in backend/integrations/transcription transcribes answers; "none" skips transcription.
+    # "local_service" = the local Transcriber app's HTTP service at transcriber_base_url.
     transcription_provider: str = "none"
-    transcription_language: str | None = "ar"
-    transcription_batch_size: int = 8
+    transcriber_base_url: str = "http://127.0.0.1:8765"
+    transcriber_connect_timeout_seconds: float = 10.0
+    # The last question of a video has no end; its answer is taken to run this long.
+    transcription_open_end_seconds: int = 900
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
 
 from backend.business import retrieval
+from backend.business.embeddings import TextEmbedder
 from backend.business.query_guard import low_confidence_message
 from backend.business.retrieval import RankedInterval, RetrievalDecision, retrieve_intervals, save_retrieval_results
 from backend.data_access.models import RetrievalResult, UserQuestion
@@ -30,9 +31,11 @@ class AnswerOutcome:
     message: str | None = None
 
 
-def answer_question(db: Session, question: str, limit: int, user_id: int | None = None) -> AnswerOutcome:
+def answer_question(
+    db: Session, question: str, limit: int, embedder: TextEmbedder, user_id: int | None = None
+) -> AnswerOutcome:
     try:
-        user_question, ranked = retrieve_intervals(db, question, limit)
+        user_question, ranked = retrieve_intervals(db, question, limit, embedder)
     except RuntimeError as exc:
         raise ProviderUnavailableError(str(exc)) from exc
 

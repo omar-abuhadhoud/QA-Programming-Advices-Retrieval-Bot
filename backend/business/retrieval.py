@@ -9,7 +9,7 @@ from backend.core.config import settings
 from backend.data_access.models import QuestionInterval, RetrievalResult, UserQuestion
 from backend.data_access.repositories import intervals as interval_repo
 from backend.data_access.repositories import questions as question_repo
-from backend.business.embeddings import get_embedding_service
+from backend.business.embeddings import TextEmbedder, embed_question_text
 from backend.business.reranker import get_reranker_service
 
 logger = logging.getLogger(__name__)
@@ -20,7 +20,7 @@ class RankedInterval:
     interval: QuestionInterval
     rank: int
     semantic_score: float
-    reranker_score: float
+    reranker_score: float | None  # None when RERANKER_PROVIDER=none
 
 
 @dataclass(frozen=True)
@@ -44,10 +44,12 @@ last_retrieval_decision: ContextVar[RetrievalDecision | None] = ContextVar(
 )
 
 
-def retrieve_intervals(db: Session, question: str, limit: int) -> tuple[UserQuestion, list[RankedInterval]]:
+def retrieve_intervals(
+    db: Session, question: str, limit: int, embedder: TextEmbedder
+) -> tuple[UserQuestion, list[RankedInterval]]:
     started_at = perf_counter()
     embedding_started_at = perf_counter()
-    embedding = get_embedding_service().embed_question(question)
+    embedding = embed_question_text(embedder, question)
     embedding_elapsed_ms = _elapsed_ms(embedding_started_at)
 
     user_question = UserQuestion(question_original=question)
@@ -103,6 +105,24 @@ def embedding_search(db: Session, query: str, embedding: list[float], limit: int
     }
 
     ordered_candidates = [intervals[interval_id] for interval_id in semantic_ids if interval_id in intervals]
+    if settings.reranker_provider == "none":
+        last_retrieval_decision.set(
+            RetrievalDecision(None, settings.reranker_score_threshold, highest_semantic_score=highest_semantic_score)
+        )
+        ranked = [
+            RankedInterval(interval=interval, rank=rank, semantic_score=semantic_scores[interval.id], reranker_score=None)
+            for rank, interval in enumerate(ordered_candidates[:limit], start=1)
+        ]
+        logger.info(
+            "event=semantic_search_finished query=%r limit=%s candidate_count=%s returned=%s highest_semantic_score=%s elapsed_ms=%.2f",
+            query,
+            limit,
+            len(semantic_rows),
+            len(ranked),
+            highest_semantic_score,
+            _elapsed_ms(started_at),
+        )
+        return ranked
     documents = [_reranker_document(interval) for interval in ordered_candidates]
     rerank_started_at = perf_counter()
     rerank_scores = get_reranker_service().rerank(query, documents)

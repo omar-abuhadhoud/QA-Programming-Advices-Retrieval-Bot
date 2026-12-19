@@ -13,8 +13,8 @@ SERVICE_LOGGERS = {
     "api": ("backend.api", "log_level_api", "log_file_api"),
     "ingestion": ("backend.business.ingestion", "log_level_ingestion", "log_file_ingestion"),
     "retrieval": ("backend.business.retrieval", "log_level_retrieval", "log_file_retrieval"),
-    "llm": ("backend.business.llm_classifier", "log_level_llm", "log_file_llm"),
-    "embedding": ("backend.business.embeddings", "log_level_embedding", "log_file_embedding"),
+    "llm": ("backend.integrations.llm", "log_level_llm", "log_file_llm"),
+    "embedding": ("backend.integrations.embeddings", "log_level_embedding", "log_file_embedding"),
     "reranker": ("backend.business.reranker", "log_level_reranker", "log_file_reranker"),
 }
 SUPPRESSED_LOGGER_PREFIXES = ("watchfiles.",)

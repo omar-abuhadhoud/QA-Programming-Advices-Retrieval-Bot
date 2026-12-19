@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from backend.core.embedding_contract import EMBEDDING_CONTRACT
-from backend.business.embeddings import EmbeddingService
+from backend.integrations.embeddings.tei import TeiEmbedder
 
 
 class FakeClient:
@@ -47,13 +47,13 @@ def small_contract():
     return replace(EMBEDDING_CONTRACT, dimension=2)
 
 
-def test_canonical_payload_is_explicit_and_batches_questions() -> None:
+def test_payload_is_explicit_and_sends_texts_as_given() -> None:
     client = FakeClient(
         [response(200, embedding_payload([[1.0, 0.0], [0.0, 1.0]], prompt_tokens=5, total_tokens=5))]
     )
-    service = EmbeddingService("http://tei", contract=small_contract(), client=client)
+    service = TeiEmbedder("http://tei", contract=small_contract(), client=client)
 
-    embeddings = service.embed_questions(["  Reset PASSWORD?! ", "Weather today"])
+    embeddings = service.embed_texts(["reset password", "weather today"])
 
     assert embeddings == [[1.0, 0.0], [0.0, 1.0]]
     assert [request[2]["json"] for request in client.requests] == [
@@ -80,9 +80,9 @@ def test_inputs_are_chunked_at_the_client_batch_limit() -> None:
             response(200, embedding_payload([[1.0, 0.0]], prompt_tokens=1, total_tokens=1)),
         ]
     )
-    service = EmbeddingService("http://tei", contract=contract, client=client)
+    service = TeiEmbedder("http://tei", contract=contract, client=client)
 
-    embeddings = service.embed_questions(["one", "two", "three"])
+    embeddings = service.embed_texts(["one", "two", "three"])
 
     assert embeddings == [[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]]
     assert [request[2]["json"]["input"] for request in client.requests] == [
@@ -95,14 +95,14 @@ def test_inputs_are_chunked_at_the_client_batch_limit() -> None:
 
 
 def test_batch_response_cardinality_mismatch_is_rejected() -> None:
-    service = EmbeddingService(
+    service = TeiEmbedder(
         "http://tei",
         contract=small_contract(),
         client=FakeClient([response(200, embedding_payload([[1.0, 0.0]]))]),
     )
 
     with pytest.raises(RuntimeError, match="invalid batch embedding response"):
-        service.embed_questions(["one", "two"])
+        service.embed_texts(["one", "two"])
 
 
 def test_same_input_through_same_path_returns_equivalent_normalized_vectors() -> None:
@@ -110,35 +110,35 @@ def test_same_input_through_same_path_returns_equivalent_normalized_vectors() ->
     client = FakeClient(
         [response(200, embedding_payload([vector])), response(200, embedding_payload([vector]))]
     )
-    service = EmbeddingService("http://tei", contract=small_contract(), client=client)
+    service = TeiEmbedder("http://tei", contract=small_contract(), client=client)
 
-    first = service.embed_question("How can I reset my password?")
-    second = service.embed_question("How can I reset my password?")
+    first = service.embed_texts(["How can I reset my password?"])[0]
+    second = service.embed_texts(["How can I reset my password?"])[0]
 
     assert first == pytest.approx(second, rel=1e-7, abs=1e-7)
     assert math.sqrt(sum(value * value for value in first)) == pytest.approx(1.0, abs=1e-6)
 
 
 def test_dimension_mismatch_is_rejected() -> None:
-    service = EmbeddingService(
+    service = TeiEmbedder(
         "http://tei",
         contract=small_contract(),
         client=FakeClient([response(200, embedding_payload([[1.0, 0.0, 0.0]]))]),
     )
 
     with pytest.raises(RuntimeError, match="dimension mismatch"):
-        service.embed_question("question")
+        service.embed_texts(["question"])[0]
 
 
 def test_non_normalized_vector_is_rejected() -> None:
-    service = EmbeddingService(
+    service = TeiEmbedder(
         "http://tei",
         contract=small_contract(),
         client=FakeClient([response(200, embedding_payload([[1.0, 1.0]]))]),
     )
 
     with pytest.raises(RuntimeError, match="non-normalized"):
-        service.embed_question("question")
+        service.embed_texts(["question"])[0]
 
 
 def compatible_info() -> dict:
@@ -161,7 +161,7 @@ def compatible_info() -> dict:
 
 def test_server_contract_is_verified() -> None:
     info = compatible_info()
-    service = EmbeddingService(
+    service = TeiEmbedder(
         "http://tei",
         client=FakeClient([response(200, info, path="/info")]),
     )
@@ -183,7 +183,7 @@ def test_runtime_only_server_changes_are_accepted() -> None:
         version="future-tei-version",
         sha="future-tei-sha",
     )
-    service = EmbeddingService(
+    service = TeiEmbedder(
         "http://tei",
         client=FakeClient([response(200, info, path="/info")]),
     )
@@ -194,7 +194,7 @@ def test_runtime_only_server_changes_are_accepted() -> None:
 def test_incompatible_server_contract_is_rejected() -> None:
     info = compatible_info()
     info["model_sha"] = "floating-or-wrong-revision"
-    service = EmbeddingService(
+    service = TeiEmbedder(
         "http://tei",
         client=FakeClient([response(200, info, path="/info")]),
     )
@@ -206,7 +206,7 @@ def test_incompatible_server_contract_is_rejected() -> None:
 def test_v1_route_requires_server_auto_truncation_to_be_disabled() -> None:
     info = compatible_info()
     info["auto_truncate"] = True
-    service = EmbeddingService(
+    service = TeiEmbedder(
         "http://tei",
         client=FakeClient([response(200, info, path="/info")]),
     )

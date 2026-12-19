@@ -1,4 +1,4 @@
-"""Password hashing with scrypt from the standard library (no extra dependency).
+"""Password hashing with scrypt from the standard library (no extra dependency), and login tokens.
 
 Stored format: ``scrypt$<n>$<r>$<p>$<salt_hex>$<hash_hex>``, so the cost
 parameters travel with each hash and can be raised later without breaking
@@ -40,3 +40,13 @@ def verify_password(password: str, stored_hash: str) -> bool:
     except ValueError:
         return False
     return hmac.compare_digest(digest, expected)
+
+
+def new_token() -> str:
+    """A random login token, shown to the client once."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_token(token: str) -> str:
+    """What the database keeps instead of the token: a leaked table gives no usable tokens."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()

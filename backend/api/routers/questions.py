@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from backend.api.dependencies import get_db, request_id, require_api_key
 from backend.api.schemas import AskQuestionRequest, AskQuestionResponse, RetrievalResultResponse
 from backend.business.questions import PROVIDER_UNAVAILABLE_RESPONSE, ProviderUnavailableError, answer_question
+from backend.integrations.embeddings import get_embedder
 
 router = APIRouter(tags=["questions"])
 logger = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ def ask_question(
     )
 
     try:
-        outcome = answer_question(db, payload.question, payload.limit)
+        outcome = answer_question(db, payload.question, payload.limit, get_embedder())
     except ProviderUnavailableError:
         logger.exception(
             "event=question_failed request_id=%s user_source=%s external_user_id=%s question=%r elapsed_ms=%.2f",

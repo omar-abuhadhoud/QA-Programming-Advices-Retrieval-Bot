@@ -6,10 +6,10 @@ from uuid import uuid4
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.api.routers import admin, health, questions
-from backend.business.embedding_runtime import verify_runtime_embedding_stack
+from backend.api.routers import admin, auth, chat, health, questions
 from backend.core.config import settings
 from backend.core.logging import configure_logging
+from backend.integrations.embeddings import verify_embedder
 
 configure_logging()
 api_logger = logging.getLogger("backend.api.access")
@@ -17,7 +17,10 @@ api_logger = logging.getLogger("backend.api.access")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    verify_runtime_embedding_stack()
+    if settings.verify_embeddings_on_startup:
+        verify_embedder()
+    else:
+        api_logger.warning("event=embedding_provider_check_skipped reason=disabled_in_settings")
     yield
 
 
@@ -77,4 +80,6 @@ async def log_api_request(request: Request, call_next):
 
 app.include_router(health.router)
 app.include_router(questions.router)
+app.include_router(auth.router)
+app.include_router(chat.router)
 app.include_router(admin.router)

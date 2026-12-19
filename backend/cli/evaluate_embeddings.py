@@ -1,7 +1,8 @@
 import math
 
 from backend.core.embedding_contract import EMBEDDING_CONTRACT
-from backend.business.embeddings import get_embedding_service
+from backend.business.embeddings import embed_question_texts
+from backend.integrations.embeddings import get_embedder, verify_embedder
 
 
 def cosine(left: list[float], right: list[float]) -> float:
@@ -17,9 +18,8 @@ def main() -> None:
         "I forgot my password, how do I change it?",
         "What is the weather today?",
     ]
-    service = get_embedding_service()
-    service.verify_server()
-    first, paraphrase, unrelated = service.embed_questions(questions)
+    verify_embedder()
+    first, paraphrase, unrelated = embed_question_texts(get_embedder(), questions)
     paraphrase_score = cosine(first, paraphrase)
     unrelated_scores = [cosine(first, unrelated), cosine(paraphrase, unrelated)]
 

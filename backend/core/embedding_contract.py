@@ -62,4 +62,9 @@ class EmbeddingContract:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-EMBEDDING_CONTRACT = EmbeddingContract()
+EMBEDDING_CONTRACT = EmbeddingContract()  # the local TEI setup (Qwen3-Embedding-0.6B, 1024 dims)
+
+# Size of question_intervals.embedding. The configured embedding provider must
+# return vectors of this size; Qwen/Qwen3-Embedding-8B returns 4096 by default.
+# Changing it needs a migration and re-embedding every record.
+STORED_EMBEDDING_DIMENSION = 4096

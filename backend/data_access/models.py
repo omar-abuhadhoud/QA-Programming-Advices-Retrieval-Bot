@@ -1,14 +1,14 @@
 from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from backend.core.embedding_contract import EMBEDDING_CONTRACT
+from backend.core.embedding_contract import STORED_EMBEDDING_DIMENSION
 from backend.data_access.base import Base
 
 # videos.status: a video is only used for retrieval once it is READY
-# (all its answers transcribed, or transcription not configured).
+# (every live question embedded and its answer transcribed). FAILED is no longer set.
 VIDEO_PROCESSING = "processing"
 VIDEO_READY = "ready"
 VIDEO_FAILED = "failed"
@@ -17,6 +17,11 @@ VIDEO_FAILED = "failed"
 TRANSCRIPTION_PENDING = "pending"
 TRANSCRIPTION_COMPLETED = "completed"
 TRANSCRIPTION_FAILED = "failed"
+
+# question_intervals.refinement_status: the language model's cleaned question and answer.
+REFINEMENT_PENDING = "pending"
+REFINEMENT_COMPLETED = "completed"
+REFINEMENT_FAILED = "failed"
 
 
 class User(Base):
@@ -32,25 +37,58 @@ class User(Base):
 
     questions: Mapped[list["UserQuestion"]] = relationship(back_populates="user")
     chat_sessions: Mapped[list["ChatSession"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    tokens: Mapped[list["UserToken"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+
+class UserToken(Base):
+    """A login token: one per login, never expires (for now); only its hash is stored."""
+
+    __tablename__ = "user_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user: Mapped[User] = relationship(back_populates="tokens")
 
 
 class ChatSession(Base):
-    """One conversation in the web chat. A user has many; each will hold many messages."""
+    """One conversation in the web chat. A user has many; each holds many turns."""
 
     __tablename__ = "chat_sessions"
-    __table_args__ = (Index("ix_chat_sessions_user_id_updated_at", "user_id", "updated_at"),)
+    __table_args__ = (
+        Index("ix_chat_sessions_user_id_last_active_at", "user_id", "last_active_at"),
+        Index("ix_chat_sessions_user_id_created_at", "user_id", "created_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    # Empty until the first message; the UI shows a placeholder meanwhile.
+    # Empty until the first message, then that message (cut to 200 characters).
     title: Mapped[str | None] = mapped_column(String(200))
     # Soft delete: hidden from the user but kept in the database.
     is_deleted: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    # Drives the order of the sessions drawer (most recent first).
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    # When a message was last sent in it (its creation until the first one): the default order of the sessions list.
+    last_active_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     user: Mapped[User] = relationship(back_populates="chat_sessions")
+    turns: Mapped[list["ChatTurn"]] = relationship(back_populates="session", cascade="all, delete-orphan")
+
+
+class ChatTurn(Base):
+    """One exchange in a chat session: the user's question and the answer it got."""
+
+    __tablename__ = "chat_turns"
+    __table_args__ = (Index("ix_chat_turns_session_id_id", "session_id", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("chat_sessions.id", ondelete="CASCADE"), nullable=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    answer: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    session: Mapped[ChatSession] = relationship(back_populates="turns")
 
 
 class Video(Base):
@@ -71,20 +109,38 @@ class Video(Base):
 
 class QuestionInterval(Base):
     __tablename__ = "question_intervals"
-    __table_args__ = (UniqueConstraint("video_id", "start_seconds", name="uq_question_intervals_video_start"),)
+    # One live (not deleted) question per start time of a video.
+    __table_args__ = (
+        Index(
+            "uq_question_intervals_live_video_start",
+            "video_id",
+            "start_seconds",
+            unique=True,
+            postgresql_where=text("NOT is_deleted"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     video_id: Mapped[int] = mapped_column(ForeignKey("videos.id", ondelete="CASCADE"), nullable=False)
     question_original: Mapped[str] = mapped_column(Text, nullable=False)
     start_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
     end_seconds: Mapped[int | None] = mapped_column(Integer)
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_CONTRACT.dimension), nullable=True)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(STORED_EMBEDDING_DIMENSION), nullable=True)
     # Text of the spoken answer between start_seconds and end_seconds.
     answer_transcript: Mapped[str | None] = mapped_column(Text)
     transcription_status: Mapped[str] = mapped_column(
         String(16), nullable=False, default=TRANSCRIPTION_PENDING, server_default=TRANSCRIPTION_PENDING
     )
     transcription_error: Mapped[str | None] = mapped_column(Text)
+    # Cleaned by the language model from the question and the raw transcript; used for embedding and chat.
+    answer_refined: Mapped[str | None] = mapped_column(Text)
+    refinement_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=REFINEMENT_PENDING, server_default=REFINEMENT_PENDING
+    )
+    refinement_error: Mapped[str | None] = mapped_column(Text)
+    # Never edited: a question that left the description is flagged deleted and kept for past retrievals.
+    is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     video: Mapped[Video] = relationship(back_populates="intervals")

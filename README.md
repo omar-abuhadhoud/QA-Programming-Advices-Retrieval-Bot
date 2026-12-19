@@ -207,7 +207,6 @@ See [.env.example](.env.example) for the example configuration and [backend/core
 | `BACKEND_BASE_URL` | `http://localhost:8000` | API address used by the Telegram adapter. |
 | `LOG_LEVEL` | `INFO` | Global logging level; subsystem overrides are available. |
 
-`OPENROUTER_API_KEY` and `LLM_CLASSIFIER_*` configure a classifier module included in the repository. The current `/questions/ask` path does not call that classifier, so OpenRouter is not required for the retrieval flow described here.
 
 Embedding model identity, revision, normalization, and dimensions are pinned in source. See the [embedding contract](docs/embedding-contract.md) before changing the embedding stack.
 

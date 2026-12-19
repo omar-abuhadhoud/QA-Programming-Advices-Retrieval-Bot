@@ -1,42 +1,34 @@
 """Transcribing the spoken answer to each indexed question.
 
-The business rules live here and never change with the provider. Two ports
-describe what this module needs from the outside world; adapters in
-`backend/integrations/` implement them:
+The business rules live here and never change with the provider. One port
+describes what this module needs from the outside world; adapters in
+`backend/integrations/` implement it:
 
-* `AudioClipper`  cuts the audio of one answer (start..end) out of a video.
-* `Transcriber`   turns a batch of audio files into text, one result per file.
+* `AnswerTranscriber` takes a YouTube video URL and the answer spans in it,
+  fetches and cuts the audio itself, and yields one result per span as soon
+  as it is ready, in any order.
 
-Swapping providers (a local app, a cloud API) means writing a new adapter and
-changing a setting, nothing in this file.
+Swapping providers (the local Transcriber app, a cloud API) means writing a
+new adapter and changing a setting, nothing in this file.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 import logging
-from pathlib import Path
-import tempfile
 from typing import Protocol
 
-from backend.data_access.models import (
-    TRANSCRIPTION_COMPLETED,
-    TRANSCRIPTION_FAILED,
-    VIDEO_FAILED,
-    VIDEO_READY,
-    QuestionInterval,
-    Video,
-)
+from backend.data_access.models import TRANSCRIPTION_COMPLETED, TRANSCRIPTION_FAILED, QuestionInterval, Video
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
-class AudioClip:
-    """One audio file to transcribe. `id` ties the result back to its question."""
+class AnswerClip:
+    """One answer span to transcribe. `id` ties the result back to its question."""
 
     id: str
-    path: Path
-    language: str | None = None
+    start_seconds: float
+    end_seconds: float
 
 
 @dataclass(frozen=True)
@@ -48,15 +40,13 @@ class TranscriptionResult:
     error: str | None = None
 
 
-class Transcriber(Protocol):
-    def transcribe(self, clips: Sequence[AudioClip]) -> list[TranscriptionResult]:
-        """Transcribe all clips in one request; return one result per clip, matched by id."""
-        ...
+class AnswerTranscriber(Protocol):
+    def transcribe_video(self, video_url: str, clips: Sequence[AnswerClip]) -> Iterator[TranscriptionResult]:
+        """Yield one result per clip as each is ready, in any order (match by id).
 
-
-class AudioClipper(Protocol):
-    def clip(self, youtube_video_id: str, start_seconds: int, end_seconds: int | None, destination: Path) -> Path:
-        """Write the audio between start and end (None = to the end) to `destination` and return its path."""
+        Raises if the whole job fails (service down, download failed, stream cut).
+        Results already yielded before the failure stay valid.
+        """
         ...
 
 
@@ -64,106 +54,90 @@ class AudioClipper(Protocol):
 class TranscriptionSummary:
     completed: int = 0
     failed: int = 0
-    skipped: bool = False
 
 
 def transcribe_answers(
     video: Video,
     intervals: Sequence[QuestionInterval],
-    clipper: AudioClipper | None,
-    transcriber: Transcriber | None,
+    transcriber: AnswerTranscriber,
     *,
-    language: str | None = None,
-    batch_size: int = 8,
+    open_end_seconds: int = 900,
+    on_result: Callable[[], None] | None = None,
 ) -> TranscriptionSummary:
-    """Transcribe each interval's answer and set the video's status.
+    """Transcribe each interval's answer in one request to the provider.
 
-    With no provider configured, transcription is skipped and the video is
-    marked ready so it can still be searched by question; its intervals stay
-    'pending' and can be transcribed later. Otherwise the video is ready only
-    when every answer was transcribed, and failed if any was not.
+    Each answer ends 'completed' or 'failed' with its reason; if the provider
+    fails as a whole (down, download failed, stream cut), the answers without a
+    result yet are marked failed. `on_result` runs after each answer is updated,
+    so the caller can save results and count progress as they arrive.
+
+    The last question of a video has no end; its answer is taken to run
+    `open_end_seconds` past its start.
     """
-    if clipper is None or transcriber is None:
-        video.status = VIDEO_READY
-        logger.info(
-            "event=transcription_skipped reason=no_provider youtube_video_id=%s intervals=%s",
-            video.youtube_video_id,
-            len(intervals),
-        )
-        return TranscriptionSummary(skipped=True)
-
     summary = TranscriptionSummary()
-    with tempfile.TemporaryDirectory(prefix="qa-answers-") as workdir:
-        for start in range(0, len(intervals), max(batch_size, 1)):
-            batch = intervals[start : start + batch_size]
-            clips = _clip_batch(video, batch, clipper, Path(workdir), language, summary)
-            if not clips:
-                continue
-            by_id = {str(interval.id): interval for interval in batch}
-            try:
-                results = transcriber.transcribe(clips)
-            except Exception as exc:  # the provider failed for the whole batch
-                logger.exception("event=transcription_batch_failed youtube_video_id=%s", video.youtube_video_id)
-                for clip in clips:
-                    _mark_failed(by_id[clip.id], f"transcriber error: {exc}", summary)
-                continue
-            _apply_results(clips, results, by_id, summary)
+    waiting = {str(interval.id): interval for interval in intervals}
+    if not waiting:
+        return summary
+    clips = [
+        AnswerClip(
+            id=str(interval.id),
+            start_seconds=interval.start_seconds,
+            end_seconds=interval.end_seconds
+            if interval.end_seconds is not None and interval.end_seconds > interval.start_seconds
+            else interval.start_seconds + open_end_seconds,
+        )
+        for interval in intervals
+    ]
 
-    video.status = VIDEO_READY if summary.failed == 0 else VIDEO_FAILED
+    try:
+        for result in transcriber.transcribe_video(video.url, clips):
+            interval = waiting.pop(result.id, None)
+            if interval is None:
+                logger.warning("event=transcription_unexpected_result id=%s", result.id)
+                continue
+            _apply_result(interval, result, summary)
+            if on_result is not None:
+                on_result()
+    except Exception as exc:  # the provider failed for the whole job (down, download failed, stream cut)
+        logger.warning(
+            "event=transcription_job_failed youtube_video_id=%s remaining=%s error=%r",
+            video.youtube_video_id,
+            len(waiting),
+            str(exc),
+        )
+        _fail_waiting(waiting, f"transcriber error: {exc}", summary, on_result)
+    else:
+        _fail_waiting(waiting, "transcriber returned no result for this answer", summary, on_result)
+
     logger.info(
-        "event=transcription_finished youtube_video_id=%s completed=%s failed=%s video_status=%s",
+        "event=transcription_finished youtube_video_id=%s completed=%s failed=%s",
         video.youtube_video_id,
         summary.completed,
         summary.failed,
-        video.status,
     )
     return summary
 
 
-def _clip_batch(
-    video: Video,
-    batch: Sequence[QuestionInterval],
-    clipper: AudioClipper,
-    workdir: Path,
-    language: str | None,
-    summary: TranscriptionSummary,
-) -> list[AudioClip]:
-    clips: list[AudioClip] = []
-    for interval in batch:
-        try:
-            path = clipper.clip(
-                video.youtube_video_id,
-                interval.start_seconds,
-                interval.end_seconds,
-                workdir / f"{interval.id}.audio",
-            )
-        except Exception as exc:
-            logger.exception("event=audio_clip_failed interval_id=%s", interval.id)
-            _mark_failed(interval, f"audio clip error: {exc}", summary)
-            continue
-        clips.append(AudioClip(id=str(interval.id), path=path, language=language))
-    return clips
+def _apply_result(interval: QuestionInterval, result: TranscriptionResult, summary: TranscriptionSummary) -> None:
+    if result.error or not (result.text or "").strip():
+        _mark_failed(interval, result.error or "empty transcript", summary)
+        return
+    interval.answer_transcript = result.text.strip()
+    interval.transcription_status = TRANSCRIPTION_COMPLETED
+    interval.transcription_error = None
+    summary.completed += 1
 
 
-def _apply_results(
-    clips: Sequence[AudioClip],
-    results: Sequence[TranscriptionResult],
-    by_id: dict[str, QuestionInterval],
+def _fail_waiting(
+    waiting: dict[str, QuestionInterval],
+    error: str,
     summary: TranscriptionSummary,
+    on_result: Callable[[], None] | None,
 ) -> None:
-    returned = {result.id: result for result in results}
-    for clip in clips:
-        interval = by_id[clip.id]
-        result = returned.get(clip.id)
-        if result is None:
-            _mark_failed(interval, "transcriber returned no result for this clip", summary)
-        elif result.error or not (result.text or "").strip():
-            _mark_failed(interval, result.error or "empty transcript", summary)
-        else:
-            interval.answer_transcript = result.text.strip()
-            interval.transcription_status = TRANSCRIPTION_COMPLETED
-            interval.transcription_error = None
-            summary.completed += 1
+    for interval in waiting.values():
+        _mark_failed(interval, error, summary)
+        if on_result is not None:
+            on_result()
 
 
 def _mark_failed(interval: QuestionInterval, error: str, summary: TranscriptionSummary) -> None:

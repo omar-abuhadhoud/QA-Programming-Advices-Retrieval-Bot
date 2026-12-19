@@ -3,7 +3,8 @@ import os
 
 import pytest
 
-from backend.business.embeddings import get_embedding_service
+from backend.business.embeddings import embed_question_text, embed_question_texts
+from backend.integrations.embeddings import get_embedder, verify_embedder
 
 
 pytestmark = pytest.mark.skipif(
@@ -20,16 +21,17 @@ def cosine(left: list[float], right: list[float]) -> float:
 
 
 def test_live_qwen3_semantic_smoke_and_batch_shape_consistency() -> None:
-    service = get_embedding_service()
-    service.verify_server()
-    first, paraphrase, unrelated = service.embed_questions(
+    verify_embedder()
+    service = get_embedder()
+    first, paraphrase, unrelated = embed_question_texts(
+        service,
         [
             "How can I reset my password?",
             "I forgot my password, how do I change it?",
             "What is the weather today?",
         ]
     )
-    repeated = service.embed_question("How can I reset my password?")
+    repeated = embed_question_text(service, "How can I reset my password?")
 
     # FP16 reduction order differs between a single input and a padded batch.
     # Require the same semantic direction, not bit-identical coordinates.
@@ -39,7 +41,5 @@ def test_live_qwen3_semantic_smoke_and_batch_shape_consistency() -> None:
 
 
 def test_live_stack_rejects_over_length_input_instead_of_silently_truncating() -> None:
-    service = get_embedding_service()
-
     with pytest.raises(RuntimeError, match="request failed"):
-        service.embed_question("password " * 17000)
+        embed_question_text(get_embedder(), "password " * 17000)

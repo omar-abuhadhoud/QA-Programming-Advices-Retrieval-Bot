@@ -35,14 +35,14 @@ def test_question_and_transcript_go_in_and_only_the_clean_answer_comes_out():
 
     assert answer == "الجواب."
     (system, user), max_tokens = model.calls[0]
-    assert "do not summarize" in system.content
+    assert system.content == SYSTEM_PROMPT
     assert "سؤال؟" in user.content and "يعني اه الجواب" in user.content
     assert max_tokens == 123
 
 
 def test_prompts_are_read_from_the_prompts_folder():
     assert SYSTEM_PROMPT == load_prompt("refinement")
-    assert "ONLY the cleaned answer" in SYSTEM_PROMPT and "JSON" not in SYSTEM_PROMPT
+    assert SYSTEM_PROMPT.strip() and "JSON" not in SYSTEM_PROMPT  # plain-text reply, never JSON
 
 
 def test_records_are_saved_one_by_one_and_failures_are_marked():

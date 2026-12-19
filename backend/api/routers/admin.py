@@ -15,7 +15,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from backend.api.dependencies import get_db, request_id
+from backend.api.dependencies import current_user, get_db, request_id
 from backend.api.schemas import (
     AdminVideoResponse,
     EmbedQuestionsRequest,
@@ -37,7 +37,7 @@ from backend.workers import refinement as refinement_worker
 from backend.workers import transcription as transcription_worker
 from backend.workers.runner import JobState
 
-router = APIRouter(tags=["admin"])
+router = APIRouter(tags=["admin"], dependencies=[Depends(current_user)])
 api_logger = logging.getLogger("backend.api.access")
 
 

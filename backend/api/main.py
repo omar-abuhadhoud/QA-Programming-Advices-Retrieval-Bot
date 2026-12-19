@@ -6,7 +6,7 @@ from uuid import uuid4
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.api.routers import admin, auth, chat, health, questions
+from backend.api.routers import admin, auth, chat, health
 from backend.core.config import settings
 from backend.core.logging import configure_logging
 from backend.integrations.embeddings import verify_embedder
@@ -79,7 +79,6 @@ async def log_api_request(request: Request, call_next):
 
 
 app.include_router(health.router)
-app.include_router(questions.router)
 app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(admin.router)

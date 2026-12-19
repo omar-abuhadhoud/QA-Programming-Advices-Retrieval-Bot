@@ -1,9 +1,7 @@
 from backend.business.text import (
-    extract_meaningful_tokens,
     normalize_text,
     parse_description_intervals,
     parse_timestamp_to_seconds,
-    seconds_to_timestamp,
 )
 
 
@@ -15,24 +13,9 @@ def test_normalize_text_preserves_programming_terms() -> None:
     assert "asp.net core" in value
 
 
-def test_extract_meaningful_tokens_removes_stopwords() -> None:
-    assert extract_meaningful_tokens("ما هي خارطة الويب") == ["خارطة", "الويب"]
-    assert extract_meaningful_tokens("What is Dependency Injection in C#?") == [
-        "dependency",
-        "injection",
-        "c#",
-    ]
-
-
 def test_parse_timestamp_to_seconds() -> None:
     assert parse_timestamp_to_seconds("01:02:03") == 3723
     assert parse_timestamp_to_seconds("12:34") == 754
-
-
-def test_seconds_to_timestamp() -> None:
-    assert seconds_to_timestamp(754) == "12:34"
-    assert seconds_to_timestamp(3723) == "1:02:03"
-    assert seconds_to_timestamp(None) == "end"
 
 
 def test_parse_description_intervals_sets_end_times() -> None:

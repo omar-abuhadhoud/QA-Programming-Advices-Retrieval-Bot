@@ -31,7 +31,7 @@ def reply_to_message(
     max_tokens: int,
     reasoning_effort: str | None = None,
 ) -> ChatReply:
-    _, ranked = retrieve_intervals(db, message, top_k, embedder)
+    ranked = retrieve_intervals(db, message, top_k, embedder)
     generated = generate_answer(
         message,
         [item.interval for item in ranked],

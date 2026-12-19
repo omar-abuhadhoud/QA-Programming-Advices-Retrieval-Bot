@@ -6,7 +6,6 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql+psycopg://qa_bot:qa_bot@postgres:5432/qa_bot
-      BACKEND_BASE_URL: http://api:8000
       TEI_BASE_URL: http://tei:80
     ports:
       - "8000:8000"
@@ -22,19 +21,6 @@ services:
       tei:
         condition: service_healthy
     command: ["api"]
-
-  telegram-bot:
-    build: .
-    container_name: qa-bot-telegram
-    environment:
-      BACKEND_BASE_URL: http://api:8000
-      API_KEY: ${API_KEY}
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
-      RETRIEVAL_LIMIT: ${RETRIEVAL_LIMIT:-3}
-    depends_on:
-      api:
-        condition: service_healthy
-    command: ["bot"]
 
   admin-ui:
     build:

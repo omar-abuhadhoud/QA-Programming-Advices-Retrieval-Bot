@@ -2,7 +2,7 @@
 
 Find the moment in a YouTube Q&A where your programming question is answered.
 
-This project makes long Programming Advices Q&A recordings searchable. Send a question through Telegram or the API and receive relevant questions from indexed videos, each with a link that opens YouTube at the matching timestamp.
+This project makes long Programming Advices Q&A recordings searchable. Send a question to the chat API and receive relevant questions from indexed videos, each with a link that opens YouTube at the matching timestamp.
 
 A learner asking how to start learning programming can find related discussions across imported videos without browsing every recording. Semantic matching allows the question to be phrased differently from the original video description.
 
@@ -10,7 +10,6 @@ A learner asking how to start learning programming can find related discussions 
 
 - **Search by meaning:** Qwen3 embeddings find similar questions, then a separate reranker scores their relevance.
 - **Go directly to the answer:** Results include the original question, video title, and timestamped YouTube link.
-- **Ask through Telegram:** The bot returns a ranked list of links, requesting three results by default.
 - **Import videos through an admin UI:** Paste a YouTube URL to index timestamped questions from its description.
 - **Refresh indexed content:** The update API synchronizes changed descriptions, adding and removing intervals while preserving unchanged ones.
 - **Process Arabic and English text:** Shared preprocessing includes Arabic letter normalization and diacritic removal.
@@ -26,7 +25,7 @@ flowchart TD
     B --> C[Parse timestamped questions]
     C --> D[Qwen3 embeddings via TEI]
     D --> E[(PostgreSQL with pgvector)]
-    F[Telegram or API question] --> G[Qwen3 query embedding via TEI]
+    F[Chat question] --> G[Qwen3 query embedding via TEI]
     G --> H[Cosine similarity search]
     E --> H
     H --> I[Qwen3 reranker via DeepInfra]
@@ -44,7 +43,6 @@ During ingestion, the backend fetches a video's title and description, extracts 
 | Database | PostgreSQL 16, pgvector, SQLAlchemy, Alembic |
 | Embeddings | `Qwen/Qwen3-Embedding-0.6B`, served locally by Hugging Face Text Embeddings Inference (TEI) |
 | Reranking | `Qwen/Qwen3-Reranker-0.6B`, hosted on DeepInfra |
-| Telegram adapter | `python-telegram-bot`, using long polling |
 | Admin UI | Angular 20, served by Nginx in Docker |
 | Service orchestration | Docker Compose |
 
@@ -56,7 +54,6 @@ During ingestion, the backend fetches a video's title and description, extracts 
 - A compatible NVIDIA GPU. The supplied Compose configuration uses CUDA, FP16, and an explicit TEI Ampere binary configured for an RTX 3080 Laptop GPU. Other hardware may require changes to the TEI service.
 - A YouTube Data API key for importing videos.
 - A DeepInfra API key for the default reranking pipeline.
-- A Telegram bot token if you want to use the Telegram adapter.
 
 Commands below use PowerShell and run from the repository root unless stated otherwise.
 
@@ -72,23 +69,15 @@ Set these values in `.env`:
 
 | Variable | Purpose |
 | --- | --- |
-| `API_KEY` | Choose a secret for `/questions/ask`; the Telegram adapter sends the same value. |
 | `YOUTUBE_API_KEY` | Fetch video metadata and descriptions for ingestion and updates. |
 | `DEEPINFRA_API_KEY` | Authenticate requests to the default reranker. |
-| `TELEGRAM_BOT_TOKEN` | Authenticate your Telegram bot; needed when running `telegram-bot`. |
 
 ### 2. Start the services
 
-Start the API, database, embedding server, Telegram bot, and admin UI:
+Start the API, database, embedding server, and admin UI:
 
 ```powershell
 docker compose --profile admin up --build -d
-```
-
-To use the API and admin UI without Telegram:
-
-```powershell
-docker compose --profile admin up --build -d admin-ui
 ```
 
 Compose starts the UI's backend dependencies automatically. The API applies database migrations on startup and checks the embedding service before accepting traffic. TEI downloads the pinned model revision on its first start, so initial startup can take several minutes.
@@ -126,36 +115,32 @@ Importing an existing video returns `409`. Use `PUT` on the same endpoint with t
 
 ### 4. Ask a question
 
-Open your Telegram bot, send `/start`, then send a programming question. Matching results link directly to their video timestamps.
-
-To ask through the API, replace the key below with your configured `API_KEY`:
+Sign in with `POST /auth/login` (`username`, `password`) to get a token, then send it as `Authorization: Bearer <token>` on every call:
 
 ```powershell
-$headers = @{ "X-API-Key" = "YOUR_API_KEY" }
-$questionBody = @{
-    user = @{ source = "api"; external_user_id = "demo-user" }
-    question = "How should I start learning programming?"
-    limit = 3
-} | ConvertTo-Json -Depth 3
-
-Invoke-RestMethod -Method Post -Uri "http://localhost:8000/questions/ask" -Headers $headers -ContentType "application/json" -Body $questionBody
+$login = Invoke-RestMethod -Method Post -Uri "http://localhost:8000/auth/login" -ContentType "application/json" -Body (@{ username = "USER"; password = "PASSWORD" } | ConvertTo-Json)
+$headers = @{ Authorization = "Bearer $($login.token)" }
+Invoke-RestMethod -Method Post -Uri "http://localhost:8000/chat" -Headers $headers -ContentType "application/json" -Body (@{ message = "How should I start learning programming?" } | ConvertTo-Json)
 ```
 
-The response contains `results` and an optional `message`. Each result includes its rank, original question, video title and ID, interval start/end, and timestamped URL. The requested `limit` can be from 1 to 10; fewer results may pass the relevance threshold.
+The response contains `session_id`, the written `answer`, and its `sources` (each with a timestamped URL). Tokens do not expire yet.
 
 ## API reference
 
 | Method | Endpoint | Purpose | Authentication |
 | --- | --- | --- | --- |
 | `GET` | `/health` | Service health and current time | None |
-| `POST` | `/questions/ask` | Retrieve matching intervals | `X-API-Key` |
-| `GET` | `/admin/ingestion/videos` | List imported videos | None currently |
-| `POST` | `/admin/ingestion/videos` | Import a video | None currently |
-| `PUT` | `/admin/ingestion/videos` | Refresh an imported video | None currently |
+| `POST` | `/auth/login` | Get a token | None |
+| `POST` | `/chat` | Ask; starts a session when `session_id` is omitted | Bearer token |
+| `GET`/`POST` | `/chat/sessions` | List or create chat sessions | Bearer token |
+| `GET` | `/chat/sessions/{id}/turns` | A session's turns, newest page first | Bearer token |
+| `GET`/`POST` | `/admin/ingestion/videos` | List or import/sync a video | Bearer token |
+| `POST` | `/admin/videos/transcription`, `/refinement`, `/embeddings` | Start a background job | Bearer token |
+| `GET` | `/admin/videos/{youtube_video_id}` | A video's progress | Bearer token |
 
 See `/docs` on the running API for request and response schemas.
 
-**Deployment note:** Admin endpoints currently have no authentication, and Compose publishes the API and database ports. Before exposing the service publicly, restrict those ports and protect both the admin UI and admin API with authentication or network access controls. Setting `API_KEY` only protects `/questions/ask`.
+**Deployment note:** Tokens never expire and every signed-in user can call the admin endpoints. Compose publishes the API and database ports; restrict them before exposing the service publicly.
 
 ## Local development
 
@@ -175,12 +160,6 @@ python -m venv .venv
 ```
 
 The database and TEI URLs in `.env.example` point to the locally published Docker ports. Compose overrides them for container-to-container connections.
-
-Run the Telegram adapter in another terminal:
-
-```powershell
-.\.venv\Scripts\python.exe -m backend.telegram_bot
-```
 
 For the admin UI, use a Node.js version compatible with the Angular dependencies in [frontend/package.json](frontend/package.json), then run:
 
@@ -203,8 +182,6 @@ See [.env.example](.env.example) for the example configuration and [backend/core
 | `RERANKER_MODEL_NAME` | `Qwen/Qwen3-Reranker-0.6B` | Model used to score candidates. |
 | `RERANKER_CANDIDATE_LIMIT` | `30` | Number of semantic candidates sent for reranking. |
 | `RERANKER_SCORE_THRESHOLD` | `0.2` | Minimum accepted reranker score. |
-| `RETRIEVAL_LIMIT` | `3` | Number of results requested by the Telegram adapter. |
-| `BACKEND_BASE_URL` | `http://localhost:8000` | API address used by the Telegram adapter. |
 | `LOG_LEVEL` | `INFO` | Global logging level; subsystem overrides are available. |
 
 
@@ -243,7 +220,7 @@ Inspect startup or provider failures:
 
 ```powershell
 docker compose ps
-docker compose logs --tail 100 api tei telegram-bot
+docker compose logs --tail 100 api tei
 ```
 
 If ingestion imports zero questions, check that the description contains timestamped text. If retrieval returns no matches, confirm videos were imported and review the reranker logs. API startup failures can indicate an unavailable or incompatible TEI service, or saved intervals with missing embeddings.
@@ -253,11 +230,10 @@ If ingestion imports zero questions, check that the description contains timesta
 ```text
 backend/
   api/                      FastAPI layer: app setup, routers, dependencies, request/response schemas
-  business/                 Business logic: questions, retrieval, reranking, embeddings, ingestion
+  business/                 Business logic: chat, retrieval, refinement, embeddings, ingestion
   data_access/              Data access: models, session, repositories (all SQL), Alembic migrations
   core/                     Configuration, logging, password hashing, embedding contract
   integrations/             Adapters for external services (transcription), chosen in settings
-  telegram_bot.py           Telegram polling and result formatting
   cli/                      Embedding reindex and evaluation commands
 angular-interface/          Angular chat interface for users (demo data, not connected yet)
 frontend/                   Angular administration interface

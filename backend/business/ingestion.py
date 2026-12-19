@@ -117,21 +117,6 @@ async def ingest_video_url(db: Session, video_url: str) -> IngestedVideo:
     return ingested
 
 
-async def ingest_videos(db: Session, video_ids: list[str]) -> list[IngestedVideo]:
-    started_at = perf_counter()
-    fetch_started_at = perf_counter()
-    items = await fetch_youtube_videos(video_ids)
-    fetch_elapsed_ms = _elapsed_ms(fetch_started_at)
-    ingested = [_sync_video_item(db, item) for item in items]
-    db.commit()
-    total_elapsed_ms = _elapsed_ms(started_at)
-    for video in ingested:
-        video.fetch_elapsed_ms = fetch_elapsed_ms
-        video.total_elapsed_ms = total_elapsed_ms
-        _log_ingestion_summary(video)
-    return ingested
-
-
 def plan_sync(live: Sequence[QuestionInterval], parsed: Sequence[ParsedInterval]) -> SyncPlan:
     """Match each question in the description to a live saved one with the same start, end and text."""
     unmatched: dict[tuple, list[QuestionInterval]] = defaultdict(list)

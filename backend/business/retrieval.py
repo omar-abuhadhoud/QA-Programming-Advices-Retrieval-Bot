@@ -6,9 +6,8 @@ from time import perf_counter
 from sqlalchemy.orm import Session
 
 from backend.core.config import settings
-from backend.data_access.models import QuestionInterval, RetrievalResult, UserQuestion
+from backend.data_access.models import QuestionInterval
 from backend.data_access.repositories import intervals as interval_repo
-from backend.data_access.repositories import questions as question_repo
 from backend.business.embeddings import TextEmbedder, embed_question_text
 from backend.business.reranker import get_reranker_service
 
@@ -46,13 +45,11 @@ last_retrieval_decision: ContextVar[RetrievalDecision | None] = ContextVar(
 
 def retrieve_intervals(
     db: Session, question: str, limit: int, embedder: TextEmbedder
-) -> tuple[UserQuestion, list[RankedInterval]]:
+) -> list[RankedInterval]:
     started_at = perf_counter()
     embedding_started_at = perf_counter()
     embedding = embed_question_text(embedder, question)
     embedding_elapsed_ms = _elapsed_ms(embedding_started_at)
-
-    user_question = UserQuestion(question_original=question)
 
     search_started_at = perf_counter()
     ranked = embedding_search(db, question, embedding, limit)
@@ -71,7 +68,7 @@ def retrieve_intervals(
         search_elapsed_ms,
         _elapsed_ms(started_at),
     )
-    return user_question, ranked
+    return ranked
 
 
 def embedding_search(db: Session, query: str, embedding: list[float], limit: int) -> list[RankedInterval]:
@@ -187,16 +184,6 @@ def embedding_search(db: Session, query: str, embedding: list[float], limit: int
         _elapsed_ms(started_at),
     )
     return ranked
-
-
-def save_retrieval_results(db: Session, user_question: UserQuestion, ranked: list[RankedInterval]) -> list[RetrievalResult]:
-    results = question_repo.add_results(db, user_question, [(item.interval, item.rank) for item in ranked])
-    logger.info(
-        "event=retrieval_results_saved user_question_id=%s result_count=%s",
-        user_question.id,
-        len(results),
-    )
-    return results
 
 
 def _elapsed_ms(started_at: float) -> float:

@@ -32,7 +32,7 @@ def test_the_top_k_records_and_the_request_settings_reach_the_model(monkeypatch)
 
     def fake_retrieve(_db, message, limit, _embedder):
         seen["args"] = (message, limit)
-        return None, [_ranked("a1", 1), _ranked("a2", 2)]
+        return [_ranked("a1", 1), _ranked("a2", 2)]
 
     monkeypatch.setattr(chat, "retrieve_intervals", fake_retrieve)
     model = FakeModel()
@@ -47,7 +47,7 @@ def test_the_top_k_records_and_the_request_settings_reach_the_model(monkeypatch)
 
 
 def test_nothing_retrieved_means_no_model_call_and_no_sources(monkeypatch):
-    monkeypatch.setattr(chat, "retrieve_intervals", lambda *_a: (None, []))
+    monkeypatch.setattr(chat, "retrieve_intervals", lambda *_a: [])
     model = FakeModel()
 
     reply = chat.reply_to_message(object(), "msg", object(), model, top_k=5, max_tokens=10000)

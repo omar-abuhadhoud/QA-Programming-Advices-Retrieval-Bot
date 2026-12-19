@@ -28,14 +28,12 @@ class Settings(BaseSettings):
     log_file_llm: str = "logs/llm.log"
     log_file_embedding: str = "logs/embedding.log"
     log_file_reranker: str = "logs/reranker.log"
-    openrouter_api_key: str = ""
     deepinfra_api_key: str = ""
     youtube_api_key: str = ""
-    telegram_bot_token: str = ""
-    api_key: str = ""
-    backend_base_url: str = "http://localhost:8000"
+    # shortcut: false = no login, every request acts as AUTH_DEFAULT_USERNAME; set true before sharing the API.
+    auth_enabled: bool = False
+    auth_default_username: str = "ohadhoud"
     cors_origins: list[str] = ["http://localhost:4200", "http://127.0.0.1:4200"]
-    retrieval_limit: int = 3
     # Which adapter in backend/integrations/llm writes answers: "openai_compatible" or "none".
     # openai_compatible works with any OpenAI-format API, e.g. DeepInfra
     # (https://api.deepinfra.com/v1/openai) or OpenRouter (https://openrouter.ai/api/v1).

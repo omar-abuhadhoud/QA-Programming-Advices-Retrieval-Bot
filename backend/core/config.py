@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     reranker_instruction: str = "retrieve relevant passages that are similar to the query"
     reranker_candidate_limit: int = 30
     reranker_score_threshold: float = 0.2
+    # Without a reranker: minimum cosine similarity a record needs. From the logs, real questions top out at
+    # 0.58-0.77 and noise ("اه", "انا محبط") at about 0.42, so 0.5 sits in the gap. shortcut: fixed value, make it dynamic later.
+    semantic_score_threshold: float = 0.5
     log_level: str = "INFO"
     log_level_api: str | None = None
     log_level_ingestion: str | None = None
@@ -30,8 +33,7 @@ class Settings(BaseSettings):
     log_file_reranker: str = "logs/reranker.log"
     deepinfra_api_key: str = ""
     youtube_api_key: str = ""
-    # shortcut: false = no login, every request acts as AUTH_DEFAULT_USERNAME; set true before sharing the API.
-    auth_enabled: bool = False
+    # No login: every request acts as this user.
     auth_default_username: str = "ohadhoud"
     cors_origins: list[str] = ["http://localhost:4200", "http://127.0.0.1:4200"]
     # Which adapter in backend/integrations/llm writes answers: "openai_compatible" or "none".
@@ -54,6 +56,8 @@ class Settings(BaseSettings):
     # Chat: how many retrieved records the model answers from, and its output limit (thinking included).
     chat_top_k: int = 5
     chat_max_tokens: int = 10000
+    # How many earlier turns of the session (question and answer) the model sees, for follow-up questions.
+    chat_history_turns: int = 2
     # Which adapter in backend/integrations/embeddings embeds records: "openai_compatible" or "tei".
     embedding_provider: str = "tei"
     embedding_base_url: str = "https://api.deepinfra.com/v1/openai"

@@ -1,45 +1,65 @@
 /* Design tokens: every colour, radius and font lives here.
    Dark is the default; [data-theme='light'] on <html> switches the palette. */
 :root {
-  --font-body: 'IBM Plex Sans Arabic', Tahoma, sans-serif;
-  --font-display: 'Noto Kufi Arabic', Tahoma, sans-serif;
+  /* One unit for the whole UI: rem grows and shrinks with the window, so every size below scales with it. */
+  font-size: clamp(14px, 0.45vw + 10px, 18px);
+  --rail-width: 4.25rem;
+  --frame-gap: 0.75rem;
 
-  --radius-sm: 14px;
-  --radius-md: 20px;
-  --radius-lg: 28px;
+  --font-body: 'Almarai', 'Readex Pro', Tahoma, sans-serif;
+  --font-display: 'Readex Pro', 'Almarai', Tahoma, sans-serif;
+
+  --radius-sm: 0.625rem;
+  --radius-md: 0.875rem;
+  --radius-lg: 1.25rem;
   --radius-pill: 999px;
 
-  --bg: #111a2b;
-  --surface: #18233a;
-  --surface-raised: #202c45;
-  --border: #2a3753;
-  --border-strong: #3a4866;
-  --text: #e9eef6;
-  --text-muted: #a3aec2;
-  --accent: #f2b544;
-  --accent-text: #f2b544;
-  --on-accent: #1a1405;
-  --focus: #ffd27a;
-  --danger-text: #ffb4a6;
+  /* Cobalt & saffron: cobalt is everything you can act on, saffron is only ever a moment in a video. */
+  --canvas: #e7eaf1;
+  --panel: #ffffff;
+  --surface: #f4f6fa;
+  --surface-raised: #e9edf5;
+  --border: #e0e4ee;
+  --border-strong: #c8cfdf;
+  --text: #121628;
+  --text-muted: #5a6280;
+  --accent: #2f5bff;
+  --accent-text: #2448d8;
+  --accent-soft: rgb(47 91 255 / 0.1);
+  --on-accent: #ffffff;
+  --moment: #8a5200;
+  --moment-soft: #fff0d2;
+  --focus: #2f5bff;
+  --danger-text: #b3261e;
+  --danger-soft: rgb(179 38 30 / 0.08);
+  --shadow: 0 0.5rem 1.75rem rgb(18 22 40 / 0.08);
 
-  color-scheme: dark;
-}
-
-:root[data-theme='light'] {
-  --bg: #f3f5f9;
-  --surface: #ffffff;
-  --surface-raised: #eef1f6;
-  --border: #dde2eb;
-  --border-strong: #c6cedb;
-  --text: #111a2b;
-  --text-muted: #4f5b70;
-  --accent: #f2b544;
-  --accent-text: #8a5a00;
-  --on-accent: #1a1405;
-  --focus: #b77b00;
-  --danger-text: #a3261a;
 
   color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --canvas: #0a0d16;
+  --panel: #131826;
+  --surface: #1a2031;
+  --surface-raised: #222a3e;
+  --border: #252d44;
+  --border-strong: #35405c;
+  --text: #eceff8;
+  --text-muted: #959db8;
+  --accent: #5b7cff;
+  --accent-text: #93a8ff;
+  --accent-soft: rgb(91 124 255 / 0.16);
+  --on-accent: #ffffff;
+  --moment: #ffc562;
+  --moment-soft: rgb(255 197 98 / 0.12);
+  --focus: #93a8ff;
+  --danger-text: #ff9f94;
+  --danger-soft: rgb(255 120 104 / 0.12);
+  --shadow: 0 0.75rem 2.25rem rgb(0 0 0 / 0.35);
+
+
+  color-scheme: dark;
 }
 
 * {
@@ -50,15 +70,37 @@ html,
 body {
   height: 100%;
   margin: 0;
+  /* Only the conversation scrolls; the page itself never does. */
+  overflow: hidden;
 }
 
 body {
-  background: var(--bg);
+  background: var(--canvas);
   color: var(--text);
   font-family: var(--font-body);
-  font-size: 16px;
+  font-size: 1rem;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* Thin, rounded scrollbar that follows the theme and only darkens on hover. Chrome, Edge and Safari read the
+   ::-webkit rules (they keep the rounded thumb); Firefox, which has no such rules, gets the standard properties. */
+::-webkit-scrollbar { width: 0.625rem; height: 0.625rem; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  border: 0.1875rem solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong) padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--text-muted) padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 }
 
 button,
@@ -79,6 +121,9 @@ button {
 
 .visually-hidden {
   position: absolute;
+  margin: -1px;
+  padding: 0;
+  border: 0;
   width: 1px;
   height: 1px;
   overflow: hidden;

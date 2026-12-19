@@ -19,61 +19,59 @@ const DAY_MS = 24 * 60 * 60 * 1000;
     :host {
       display: flex;
       flex-direction: column;
-      gap: 18px;
-      flex: none;
-      width: 280px;
-      padding: 22px 14px 16px;
-      background: var(--surface);
-      border-inline-end: 1px solid var(--border);
+      gap: 1rem;
+      width: 100%;
+      min-height: 0;
+      padding: 1.375rem 0.75rem 1rem;
     }
     h2 {
-      margin: 0 8px;
+      margin: 0 0.75rem;
       font-family: var(--font-display);
-      font-size: 17px;
-      font-weight: 700;
+      font-size: 1.125rem;
+      font-weight: 600;
     }
     .search {
       display: flex;
       align-items: center;
-      gap: 8px;
-      height: 46px;
-      padding: 0 16px;
-      border-radius: var(--radius-pill);
-      border: 1px solid var(--border-strong);
-      background: var(--bg);
+      gap: 0.5rem;
+      height: 2.75rem;
+      padding: 0 0.875rem;
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      border: 1px solid var(--border);
       color: var(--text-muted);
+      transition: border-color 150ms ease;
     }
-    .search:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+    .search:focus-within { border-color: var(--accent); outline: 3px solid var(--accent-soft); outline-offset: 0; }
     .search input {
       flex: 1;
       min-width: 0;
       border: 0;
       background: transparent;
       outline: none;
-      font-size: 14px;
+      font-size: 0.875rem;
       color: var(--text);
     }
     .search input::placeholder { color: var(--text-muted); }
-    .list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin: 0 -4px; padding: 0 4px; }
-    .group-label { margin: 10px 16px 4px; font-size: 13px; color: var(--text-muted); }
+    .list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 0.125rem; margin: 0 -0.25rem; padding: 0 0.25rem; }
+    .group-label { margin: 0.875rem 0.75rem 0.375rem; font-size: 0.75rem; font-weight: 500; color: var(--text-muted); }
     .group-label:first-child { margin-top: 0; }
-    .empty { margin: 8px 16px; font-size: 14px; color: var(--text-muted); }
+    .empty { margin: 0.5rem 0.75rem; font-size: 0.875rem; line-height: 1.7; color: var(--text-muted); }
+    .retry { border: 0; padding: 0; background: none; color: var(--accent-text); text-decoration: underline; font-size: inherit; }
     .settings {
       display: flex;
       align-items: center;
-      justify-content: center;
-      gap: 8px;
-      height: 48px;
-      border-radius: var(--radius-pill);
-      border: 1px solid var(--border-strong);
+      gap: 0.625rem;
+      height: 2.75rem;
+      padding: 0 0.75rem;
+      border: 0;
+      border-radius: var(--radius-md);
       background: transparent;
-      color: var(--text);
-      font-size: 15px;
-      font-weight: 500;
-      transition: background-color 150ms ease;
+      color: var(--text-muted);
+      font-size: 0.875rem;
+      transition: background-color 150ms ease, color 150ms ease;
     }
-    .settings:hover { background: var(--surface-raised); }
-    .settings app-icon { color: var(--accent-text); }
+    .settings:hover { background: var(--surface-raised); color: var(--text); }
   `,
   template: `
     <h2 id="sessions-title">المحادثات</h2>
@@ -91,7 +89,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
           <app-session-item [title]="session.title" [active]="session.id === activeId()" (choose)="choose.emit(session.id)" />
         }
       } @empty {
+        @if (loadError()) {
+          <p class="empty" role="alert">ما قدرنا نجيب محادثاتك. <button type="button" class="retry" (click)="retry.emit()">جرّب مرة ثانية</button></p>
+        } @else {
         <p class="empty">{{ query() ? 'ما في محادثات بتطابق بحثك.' : 'لسا ما سألت أي سؤال. محادثاتك بتظهر هون.' }}</p>
+        }
       }
     </nav>
 
@@ -104,8 +106,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 })
 export class SessionDrawer {
   readonly sessions = input.required<ChatSession[]>();
-  readonly activeId = input<string | null>(null);
-  readonly choose = output<string>();
+  readonly activeId = input<number | null>(null);
+  readonly loadError = input(false);
+  readonly choose = output<number>();
+  readonly retry = output<void>();
   readonly openSettings = output<void>();
 
   protected readonly query = signal('');

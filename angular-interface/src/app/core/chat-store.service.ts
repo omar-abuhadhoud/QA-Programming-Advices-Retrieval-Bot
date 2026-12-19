@@ -1,46 +1,64 @@
-import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 
-import { DemoAnswersService } from './demo-answers.service';
-import { ChatSession, ChatTurn } from './models';
+import { ChatApi } from './chat-api.service';
+import { ApiSession, ApiTurn, ChatSession, ChatTurn } from './models';
 
-const SESSIONS_KEY = 'qa-chat.sessions';
-const TITLE_LENGTH = 48;
+const SEND_ERROR = 'صار خطأ وما قدرنا نجيب الجواب. جرّب مرة ثانية.';
 
-/**
- * Chat sessions live in the browser (localStorage): the backend has no
- * session endpoints yet, so this store is the single source of truth.
- */
+/** Chat sessions and turns, read from and saved by the backend. */
 @Injectable({ providedIn: 'root' })
 export class ChatStore {
-  private readonly api = inject(DemoAnswersService);
+  private readonly api = inject(ChatApi);
 
-  readonly sessions = signal<ChatSession[]>(this.load());
-  readonly activeId = signal<string | null>(null);
+  readonly sessions = signal<ChatSession[]>([]);
+  readonly sessionsError = signal(false);
+  readonly activeId = signal<number | null>(null);
+  readonly loadingTurns = signal(false);
+  /** Turns of a new chat whose session the backend has not created yet. */
+  private readonly draft = signal<ChatTurn[]>([]);
 
-  readonly activeSession = computed(
-    () => this.sessions().find((session) => session.id === this.activeId()) ?? null
-  );
+  readonly activeSession = computed<ChatSession | null>(() => {
+    const id = this.activeId();
+    if (id === null) {
+      const turns = this.draft();
+      return turns.length ? { id: -1, title: '', updatedAt: Date.now(), turns, loaded: true, nextBefore: null } : null;
+    }
+    return this.sessions().find((session) => session.id === id) ?? null;
+  });
   readonly isAsking = computed(
     () => this.activeSession()?.turns.some((turn) => turn.status === 'pending') ?? false
   );
 
   constructor() {
-    effect(() => {
-      // Pending turns are not saved: a reload would leave them spinning forever.
-      const settled = this.sessions().map((session) => ({
-        ...session,
-        turns: session.turns.filter((turn) => turn.status !== 'pending')
-      }));
-      localStorage.setItem(SESSIONS_KEY, JSON.stringify(settled));
+    this.loadSessions();
+  }
+
+  loadSessions(): void {
+    this.sessionsError.set(false);
+    this.api.sessions().subscribe({
+      next: (sessions) => this.sessions.set(sessions.map(toSession)),
+      error: () => this.sessionsError.set(true)
     });
   }
 
   startNew(): void {
     this.activeId.set(null);
+    this.draft.set([]);
   }
 
-  select(id: string): void {
+  select(id: number): void {
     this.activeId.set(id);
+    const session = this.sessions().find((item) => item.id === id);
+    if (session && !session.loaded) {
+      this.loadTurns(id, null);
+    }
+  }
+
+  loadOlder(): void {
+    const session = this.activeSession();
+    if (session && session.nextBefore !== null && !this.loadingTurns()) {
+      this.loadTurns(session.id, session.nextBefore);
+    }
   }
 
   ask(rawQuestion: string): void {
@@ -49,64 +67,107 @@ export class ChatStore {
       return;
     }
 
-    const sessionId = this.activeId() ?? this.createSession(question);
+    const sessionId = this.activeId();
     const turn: ChatTurn = {
       id: crypto.randomUUID(),
       question,
-      askedAt: Date.now(),
       status: 'pending',
-      results: [],
+      answer: null,
+      sources: [],
       message: null
     };
-    this.updateSession(sessionId, (session) => ({ ...session, turns: [...session.turns, turn] }));
+    if (sessionId === null) {
+      this.draft.update((turns) => [...turns.filter((item) => item.status !== 'error'), turn]);
+    } else {
+      this.updateSession(sessionId, (session) => ({ ...session, turns: [...session.turns, turn] }));
+    }
 
-    this.api.ask(question).subscribe({
-      next: (response) =>
-        this.updateTurn(sessionId, turn.id, {
-          status: 'done',
-          results: response.results,
-          message: response.message
-        }),
-      error: () =>
-        this.updateTurn(sessionId, turn.id, { status: 'error', message: 'صار خطأ وما قدرنا نجيب النتائج. جرّب مرة ثانية.' })
+    this.api.send(question, sessionId).subscribe({
+      next: (response) => {
+        const done: ChatTurn = { ...turn, status: 'done', answer: response.answer, sources: response.sources };
+        if (sessionId === null) {
+          const created: ChatSession = {
+            id: response.session_id,
+            title: question,
+            updatedAt: Date.now(),
+            turns: [done],
+            loaded: true,
+            nextBefore: null
+          };
+          this.sessions.update((sessions) => [created, ...sessions]);
+          this.activeId.set(created.id);
+          this.draft.set([]);
+        } else {
+          this.updateSession(sessionId, (session) => ({
+            ...session,
+            updatedAt: Date.now(),
+            turns: session.turns.map((item) => (item.id === turn.id ? done : item))
+          }));
+        }
+      },
+      error: () => {
+        const failed: ChatTurn = { ...turn, status: 'error', message: SEND_ERROR };
+        if (sessionId === null) {
+          this.draft.update((turns) => turns.map((item) => (item.id === turn.id ? failed : item)));
+        } else {
+          this.updateSession(sessionId, (session) => ({
+            ...session,
+            turns: session.turns.map((item) => (item.id === turn.id ? failed : item))
+          }));
+        }
+      }
     });
   }
 
-  private createSession(question: string): string {
-    const now = Date.now();
-    const session: ChatSession = {
-      id: crypto.randomUUID(),
-      title: question.length > TITLE_LENGTH ? `${question.slice(0, TITLE_LENGTH)}…` : question,
-      createdAt: now,
-      updatedAt: now,
-      turns: []
-    };
-    this.sessions.update((sessions) => [session, ...sessions]);
-    this.activeId.set(session.id);
-    return session.id;
+  private loadTurns(sessionId: number, before: number | null): void {
+    this.loadingTurns.set(true);
+    this.api.turns(sessionId, before).subscribe({
+      next: (page) => {
+        this.loadingTurns.set(false);
+        this.updateSession(sessionId, (session) => ({
+          ...session,
+          loaded: true,
+          nextBefore: page.next_before,
+          // An older page goes above the turns already shown.
+          turns: [...page.turns.map(toTurn), ...session.turns]
+        }));
+      },
+      error: () => {
+        this.loadingTurns.set(false);
+        this.updateSession(sessionId, (session) => ({
+          ...session,
+          turns: [
+            ...session.turns,
+            {
+              id: crypto.randomUUID(),
+              question: '',
+              status: 'error',
+              answer: null,
+              sources: [],
+              message: 'ما قدرنا نحمّل هاي المحادثة. جرّب مرة ثانية.'
+            }
+          ]
+        }));
+      }
+    });
   }
 
-  private updateSession(id: string, change: (session: ChatSession) => ChatSession): void {
-    this.sessions.update((sessions) =>
-      sessions.map((session) =>
-        session.id === id ? { ...change(session), updatedAt: Date.now() } : session
-      )
-    );
+  private updateSession(id: number, change: (session: ChatSession) => ChatSession): void {
+    this.sessions.update((sessions) => sessions.map((session) => (session.id === id ? change(session) : session)));
   }
+}
 
-  private updateTurn(sessionId: string, turnId: string, patch: Partial<ChatTurn>): void {
-    this.updateSession(sessionId, (session) => ({
-      ...session,
-      turns: session.turns.map((turn) => (turn.id === turnId ? { ...turn, ...patch } : turn))
-    }));
-  }
+function toSession(session: ApiSession): ChatSession {
+  return {
+    id: session.id,
+    title: session.title ?? 'محادثة بدون عنوان',
+    updatedAt: Date.parse(session.last_active_at),
+    turns: [],
+    loaded: false,
+    nextBefore: null
+  };
+}
 
-  private load(): ChatSession[] {
-    try {
-      const stored = localStorage.getItem(SESSIONS_KEY);
-      return stored ? (JSON.parse(stored) as ChatSession[]) : [];
-    } catch {
-      return [];
-    }
-  }
+function toTurn(turn: ApiTurn): ChatTurn {
+  return { id: String(turn.id), question: turn.question, status: 'done', answer: turn.answer, sources: [], message: null };
 }

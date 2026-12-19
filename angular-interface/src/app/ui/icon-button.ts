@@ -13,22 +13,22 @@ import { Icon, IconName } from './icon';
   styles: `
     :host { display: inline-flex; }
     button {
-      width: 46px;
-      height: 46px;
+      width: 2.75rem;
+      height: 2.75rem;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      border-radius: var(--radius-pill);
+      border-radius: var(--radius-md);
       border: 1px solid transparent;
       background: transparent;
-      color: var(--text);
-      transition: background-color 150ms ease;
+      color: var(--text-muted);
+      transition: background-color 150ms ease, color 150ms ease;
     }
-    button:hover { background: var(--surface-raised); }
-    button[aria-pressed='true'] { background: var(--surface-raised); color: var(--accent-text); }
-    .outline { border-color: var(--border-strong); background: var(--surface); }
+    button:hover { background: var(--surface-raised); color: var(--text); }
+    button[aria-pressed='true'] { background: var(--surface-raised); color: var(--text); }
+    .outline { border-color: var(--border-strong); }
     .primary { background: var(--accent); color: var(--on-accent); }
-    .primary:hover { background: var(--accent); filter: brightness(1.06); }
+    .primary:hover { background: var(--accent); color: var(--on-accent); filter: brightness(1.08); }
   `,
   template: `
     <button

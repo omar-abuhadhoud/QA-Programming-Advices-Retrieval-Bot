@@ -36,20 +36,6 @@ class User(Base):
     last_name: Mapped[str] = mapped_column(String(100), nullable=False)
 
     chat_sessions: Mapped[list["ChatSession"]] = relationship(back_populates="user", cascade="all, delete-orphan")
-    tokens: Mapped[list["UserToken"]] = relationship(back_populates="user", cascade="all, delete-orphan")
-
-
-class UserToken(Base):
-    """A login token: one per login, never expires (for now); only its hash is stored."""
-
-    __tablename__ = "user_tokens"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-
-    user: Mapped[User] = relationship(back_populates="tokens")
 
 
 class ChatSession(Base):

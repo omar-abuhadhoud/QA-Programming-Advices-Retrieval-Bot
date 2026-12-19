@@ -7,3 +7,4 @@ export function formatTimestamp(totalSeconds: number): string {
   const pad = (value: number) => value.toString().padStart(2, '0');
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
+

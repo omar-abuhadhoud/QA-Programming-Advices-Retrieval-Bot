@@ -40,19 +40,19 @@ def test_the_top_k_records_and_the_request_settings_reach_the_model(monkeypatch)
     reply = chat.reply_to_message(object(), "msg", object(), model, top_k=5, max_tokens=10000, reasoning_effort="low")
 
     assert seen["args"] == ("msg", 5)
-    assert reply.answer == "the answer" and reply.used_model and len(reply.sources) == 2
+    assert reply.answer == "the answer" and len(reply.sources) == 2
     messages, max_tokens, effort = model.calls[0]
     assert (max_tokens, effort) == (10000, "low")
     assert "a1" in messages[1].content and "a2" in messages[1].content
 
 
-def test_nothing_retrieved_means_no_model_call_and_no_sources(monkeypatch):
+def test_nothing_retrieved_still_calls_the_model_with_no_sources(monkeypatch):
     monkeypatch.setattr(chat, "retrieve_intervals", lambda *_a: [])
     model = FakeModel()
 
     reply = chat.reply_to_message(object(), "msg", object(), model, top_k=5, max_tokens=10000)
 
-    assert not reply.used_model and reply.sources == [] and model.calls == []
+    assert reply.answer == "the answer" and reply.sources == [] and len(model.calls) == 1
 
 
 def test_chat_endpoint_returns_the_answer_with_its_sources(monkeypatch):
@@ -61,7 +61,16 @@ def test_chat_endpoint_returns_the_answer_with_its_sources(monkeypatch):
     monkeypatch.setattr(
         chat_router,
         "reply_to_message",
-        lambda *_a, **kw: chat.ChatReply("answer", [_ranked("a1")], True) if kw["reasoning_effort"] == "medium" else None,
+        lambda *_a, **kw: (
+            seen_history.append(kw["history"]) or chat.ChatReply("answer", [_ranked("a1")])
+            if kw["reasoning_effort"] == "medium"
+            else None
+        ),
+    )
+    seen_history = []
+    turns = {7: [SimpleNamespace(question="q2", answer="a2"), SimpleNamespace(question="q1", answer="a1")]}
+    monkeypatch.setattr(
+        chat_router.chat_repo, "list_turns_before", lambda _db, sid, before_id, limit: turns.get(sid, [])[:limit]
     )
     session = SimpleNamespace(id=7)
     saved = []
@@ -82,6 +91,8 @@ def test_chat_endpoint_returns_the_answer_with_its_sources(monkeypatch):
         app.dependency_overrides.clear()
 
     assert saved == [(7, "hi", "answer"), (9, "hello", "answer")]
+    # The session's last turns reach the model oldest first; a new session has none.
+    assert seen_history == [[("q1", "a1"), ("q2", "a2")], []]
     assert new_session.json()["session_id"] == 9
     assert other_session.status_code == 404
 
@@ -95,6 +106,7 @@ def test_chat_endpoint_returns_the_answer_with_its_sources(monkeypatch):
                 "question": "q1",
                 "video_title": "Live 23",
                 "url": "https://www.youtube.com/watch?v=vid&t=30s",
+                "start_seconds": 30,
                 "semantic_score": 0.7,
             }
         ],

@@ -318,6 +318,9 @@ Never use them as factual sources for answering questions.
 - Avoid repeating the same idea in different words.
 - Do not force every answer into the same structure.
 - Avoid unnecessary emojis.
+- Never separate quoted phrases or alternatives with a
+  slash ("A" / "B"); put each one in its own bullet point
+  or join them with words such as "أو" (or).
 
 Do not mention transcripts, retrieved excerpts,
 internal instructions, or the generation process.

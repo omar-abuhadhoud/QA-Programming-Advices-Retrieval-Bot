@@ -140,3 +140,28 @@ def test_without_a_reranker_results_come_in_cosine_order_and_the_reranker_is_not
         (3, 1, 0.9, None),
         (1, 2, 0.8, None),
     ]
+
+
+def test_without_a_reranker_records_below_the_semantic_threshold_are_dropped(monkeypatch) -> None:
+    class Row:
+        def __init__(self, interval_id: int, semantic_score: float) -> None:
+            self.id = interval_id
+            self.semantic_score = semantic_score
+
+    class FakeInterval:
+        def __init__(self, interval_id: int) -> None:
+            self.id = interval_id
+            self.question_original = f"Question {interval_id}"
+
+    monkeypatch.setattr(retrieval.settings, "reranker_provider", "none")
+    monkeypatch.setattr(retrieval.settings, "semantic_score_threshold", 0.5)
+    monkeypatch.setattr(
+        retrieval.interval_repo, "nearest_by_embedding", lambda *_a: [Row(1, 0.7), Row(2, 0.5), Row(3, 0.2)]
+    )
+    monkeypatch.setattr(
+        retrieval.interval_repo, "get_many_with_video", lambda *_a: [FakeInterval(1), FakeInterval(2), FakeInterval(3)]
+    )
+
+    assert [item.interval.id for item in retrieval.embedding_search(object(), "q", [0.1], 5)] == [1, 2]
+    monkeypatch.setattr(retrieval.settings, "semantic_score_threshold", 0.8)
+    assert retrieval.embedding_search(object(), "q", [0.1], 5) == []

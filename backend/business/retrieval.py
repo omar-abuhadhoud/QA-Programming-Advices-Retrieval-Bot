@@ -108,12 +108,16 @@ def embedding_search(db: Session, query: str, embedding: list[float], limit: int
         )
         ranked = [
             RankedInterval(interval=interval, rank=rank, semantic_score=semantic_scores[interval.id], reranker_score=None)
-            for rank, interval in enumerate(ordered_candidates[:limit], start=1)
+            for rank, interval in enumerate(
+                [i for i in ordered_candidates if semantic_scores[i.id] >= settings.semantic_score_threshold][:limit],
+                start=1,
+            )
         ]
         logger.info(
-            "event=semantic_search_finished query=%r limit=%s candidate_count=%s returned=%s highest_semantic_score=%s elapsed_ms=%.2f",
+            "event=semantic_search_finished query=%r limit=%s threshold=%s candidate_count=%s returned=%s highest_semantic_score=%s elapsed_ms=%.2f",
             query,
             limit,
+            settings.semantic_score_threshold,
             len(semantic_rows),
             len(ranked),
             highest_semantic_score,

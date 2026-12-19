@@ -9,8 +9,8 @@ The rules that do not change with the provider live here, with the prompt in
 `prompts/answer_generation.md`: the model answers only from the retrieved
 records (the question, its refined answer, and a link to the moment in the
 live), in the user's language, and says so when the records do not answer the
-question. Records without a refined answer are left out; with none left, the
-model is not called.
+question. Records without a refined answer are left out. The model is called
+even with no records: the question may be general or a follow-up of earlier turns.
 """
 
 from collections.abc import Sequence
@@ -24,8 +24,6 @@ from backend.data_access.models import QuestionInterval
 logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = load_prompt("answer_generation")
-
-NO_RECORDS_MESSAGE = "لم أجد إجابة لهذا السؤال في جلسات الأسئلة والأجوبة المتوفرة."
 
 
 @dataclass(frozen=True)
@@ -49,13 +47,21 @@ class LanguageModel(Protocol):
 @dataclass(frozen=True)
 class GeneratedAnswer:
     text: str
-    used_model: bool
 
 
-def build_messages(question: str, records: Sequence[QuestionInterval]) -> list[ChatMessage]:
-    excerpts = "\n\n".join(_excerpt(number, record) for number, record in enumerate(records, start=1))
+def build_messages(
+    question: str, records: Sequence[QuestionInterval], history: Sequence[tuple[str, str]] = ()
+) -> list[ChatMessage]:
+    """System prompt, then the earlier turns (oldest first) as plain question/answer messages, then the new
+    question with its excerpts. The earlier turns are context for follow-ups only."""
+    excerpts = "\n\n".join(_excerpt(number, record) for number, record in enumerate(records, start=1)) or "(none)"
     user_content = f"Excerpts:\n\n{excerpts}\n\nUser question:\n{question.strip()}"
-    return [ChatMessage("system", SYSTEM_PROMPT), ChatMessage("user", user_content)]
+    earlier = [
+        message
+        for past_question, past_answer in history
+        for message in (ChatMessage("user", past_question), ChatMessage("assistant", past_answer))
+    ]
+    return [ChatMessage("system", SYSTEM_PROMPT), *earlier, ChatMessage("user", user_content)]
 
 
 def generate_answer(
@@ -63,20 +69,19 @@ def generate_answer(
     records: Sequence[QuestionInterval],
     model: LanguageModel,
     *,
+    history: Sequence[tuple[str, str]] = (),
     max_tokens: int | None = None,
     reasoning_effort: str | None = None,
 ) -> GeneratedAnswer:
-    """Answer the question from the records. With no usable records, returns a fixed message without the model."""
+    """Answer the question from the records (possibly none) and the earlier turns."""
     usable = [record for record in records if _is_refined(record)]
-    if not usable:
-        return GeneratedAnswer(text=NO_RECORDS_MESSAGE, used_model=False)
     reply = model.complete(
-        build_messages(question, usable), max_tokens=max_tokens, reasoning_effort=reasoning_effort
+        build_messages(question, usable, history), max_tokens=max_tokens, reasoning_effort=reasoning_effort
     ).strip()
     if not reply:
         raise RuntimeError("The language model returned an empty answer")
     logger.info("event=answer_generated records=%s answer_chars=%s", len(usable), len(reply))
-    return GeneratedAnswer(text=reply, used_model=True)
+    return GeneratedAnswer(text=reply)
 
 
 def _excerpt(number: int, record: QuestionInterval) -> str:

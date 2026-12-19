@@ -1,23 +1,26 @@
 import { ChangeDetectionStrategy, Component, ElementRef, input, output, signal, viewChild } from '@angular/core';
 
-const MAX_HEIGHT = 180;
+import { Icon } from '../../ui/icon';
 
 /** Question box: Enter sends, Shift+Enter adds a new line, grows with the text. */
 @Component({
   selector: 'app-chat-composer',
+  imports: [Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
-    :host { display: block; }
+    :host { position: relative; display: block; width: 100%; }
     form {
       display: flex;
       align-items: flex-end;
-      gap: 10px;
-      padding: 8px;
+      gap: 0.5rem;
+      padding: 0.5rem;
       border-radius: var(--radius-lg);
       border: 1px solid var(--border-strong);
       background: var(--surface);
+      box-shadow: var(--shadow);
+      transition: border-color 150ms ease, box-shadow 150ms ease;
     }
-    form:focus-within { border-color: var(--accent); }
+    form:focus-within { border-color: var(--accent); box-shadow: var(--shadow), 0 0 0 4px var(--accent-soft); }
     textarea {
       flex: 1;
       min-width: 0;
@@ -25,24 +28,38 @@ const MAX_HEIGHT = 180;
       resize: none;
       background: transparent;
       outline: none;
-      padding: 10px 14px;
-      font-size: 16px;
+      padding: 0.625rem 0.75rem;
+      font-size: 1rem;
       line-height: 1.6;
-      max-height: 180px; /* keep in sync with MAX_HEIGHT */
+      max-height: 11.25rem;
     }
-    textarea::placeholder { color: var(--text-muted); }
+    textarea::placeholder { color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     button {
       flex: none;
-      height: 48px;
-      padding: 0 24px;
+      width: 2.75rem;
+      height: 2.75rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       border: 0;
-      border-radius: var(--radius-pill);
+      border-radius: var(--radius-md);
       background: var(--accent);
       color: var(--on-accent);
-      font-size: 15px;
-      font-weight: 600;
+      transition: filter 150ms ease, opacity 150ms ease;
     }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button:hover:not(:disabled) { filter: brightness(1.08); }
+    button:disabled { background: var(--surface-raised); color: var(--text-muted); cursor: not-allowed; }
+    .spinner {
+      width: 1.125rem;
+      height: 1.125rem;
+      border-radius: 50%;
+      border: 2px solid currentColor;
+      border-inline-end-color: transparent;
+      animation: spin 800ms linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .hint { margin: 0.5rem 0 0; text-align: center; font-size: 0.75rem; color: var(--text-muted); }
+    kbd { font-family: inherit; padding: 0 0.3rem; border-radius: 0.3rem; border: 1px solid var(--border-strong); }
   `,
   template: `
     <form (submit)="send($event)">
@@ -56,8 +73,15 @@ const MAX_HEIGHT = 180;
         (input)="onInput(box)"
         (keydown.enter)="onEnter($any($event))"
       ></textarea>
-      <button type="submit" [disabled]="busy() || !text().trim()">{{ busy() ? 'بندوّر…' : 'اسأل' }}</button>
+      <button type="submit" [disabled]="busy() || !text().trim()" [attr.aria-label]="busy() ? 'بندوّر على الجواب' : 'اسأل'" [attr.title]="busy() ? 'بندوّر على الجواب' : 'اسأل'">
+        @if (busy()) {
+          <span class="spinner" aria-hidden="true"></span>
+        } @else {
+          <app-icon name="arrow" />
+        }
+      </button>
     </form>
+    <p class="hint"><kbd>Enter</kbd> للإرسال، <kbd>Shift</kbd> + <kbd>Enter</kbd> لسطر جديد</p>
   `
 })
 export class ChatComposer {
@@ -94,9 +118,19 @@ export class ChatComposer {
     this.box().nativeElement.focus();
   }
 
+  /** Put a question in the box without sending it, so the user can edit it first. */
+  fill(question: string): void {
+    this.text.set(question);
+    this.box().nativeElement.value = question;
+    this.resize();
+    this.focus();
+  }
+
   private resize(): void {
     const element = this.box().nativeElement;
     element.style.height = 'auto';
-    element.style.height = `${Math.min(element.scrollHeight, MAX_HEIGHT)}px`;
+    // max-height is in rem, so read it from CSS: it scales with the window.
+    const maxHeight = parseFloat(getComputedStyle(element).maxHeight);
+    element.style.height = `${Math.min(element.scrollHeight, maxHeight)}px`;
   }
 }

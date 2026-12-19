@@ -11,36 +11,77 @@ import { NavRail } from './layout/nav-rail';
   imports: [NavRail, SessionDrawer, ChatPage],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
-    :host { display: flex; height: 100dvh; overflow: hidden; }
-    app-chat-page { flex: 1; }
+    /* App frame: a quiet canvas holding two separate panels with a gap between them. */
+    :host {
+      position: relative;
+      display: flex;
+      gap: var(--frame-gap);
+      height: 100%;
+      padding: var(--frame-gap);
+      overflow: hidden;
+      background: var(--canvas);
+    }
+    .sidebar {
+      position: relative;
+      display: flex;
+      flex: none;
+      height: 100%;
+      min-height: 0;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+    }
+    app-nav-rail { flex: 0 0 var(--rail-width); height: 100%; }
+    /* A share of the window, within readable limits; min-width: 0 lets long titles truncate. */
+    app-session-drawer { width: clamp(13rem, 18vw, 19rem); min-width: 0; height: 100%; border-inline-start: 1px solid var(--border); }
+    app-chat-page {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      border-radius: var(--radius-lg);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
     @media (max-width: 860px) {
+      /* Small screens: panels go edge to edge, and the session list slides over the chat. */
+      :host { padding: 0; gap: 0; }
+      .sidebar { border-radius: 0; border: 0; border-inline-end: 1px solid var(--border); position: static; }
+      app-chat-page { border-radius: 0; border: 0; }
       app-session-drawer {
-        position: fixed;
+        position: absolute;
         inset-block: 0;
-        inset-inline-start: 67px;
+        inset-inline-start: var(--rail-width);
         z-index: 10;
-        border-radius: 0 0 0 0;
-        box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.35);
+        width: min(20rem, calc(100% - var(--rail-width)));
+        background: var(--panel);
+        box-shadow: 0 0 0 100vmax rgb(5 7 18 / 0.55);
       }
     }
   `,
   template: `
-    <app-nav-rail
-      [drawerOpen]="drawerOpen()"
-      [theme]="theme.theme()"
-      (toggleDrawer)="drawerOpen.set(!drawerOpen())"
-      (newChat)="newChat()"
-      (toggleTheme)="theme.toggle()"
-    />
-
-    @if (drawerOpen()) {
-      <app-session-drawer
-        [sessions]="store.sessions()"
-        [activeId]="store.activeId()"
-        (choose)="openSession($event)"
-        (openSettings)="openSettings()"
+    <div class="sidebar">
+      <app-nav-rail
+        [drawerOpen]="drawerOpen()"
+        [theme]="theme.theme()"
+        (toggleDrawer)="drawerOpen.set(!drawerOpen())"
+        (newChat)="newChat()"
+        (toggleTheme)="theme.toggle()"
       />
-    }
+
+      @if (drawerOpen()) {
+        <app-session-drawer
+          [sessions]="store.sessions()"
+          [activeId]="store.activeId()"
+          [loadError]="store.sessionsError()"
+          (choose)="openSession($event)"
+          (retry)="store.loadSessions()"
+          (openSettings)="openSettings()"
+        />
+      }
+    </div>
 
     <app-chat-page />
   `
@@ -57,7 +98,7 @@ export class App {
     this.chatPage().focusComposer();
   }
 
-  protected openSession(id: string): void {
+  protected openSession(id: number): void {
     this.store.select(id);
     this.closeDrawerOnSmallScreens();
   }

@@ -13,9 +13,9 @@ import { IconButton } from '../ui/icon-button';
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 10px;
-      padding: 16px 10px;
-      border-inline-end: 1px solid var(--border);
+      gap: 0.75rem;
+      width: 100%;
+      padding: 1.125rem 0;
     }
     .spacer { flex: 1; }
   `,
@@ -24,7 +24,7 @@ import { IconButton } from '../ui/icon-button';
       icon="menu"
       [label]="drawerOpen() ? 'إخفاء المحادثات' : 'إظهار المحادثات'"
       [pressed]="drawerOpen()"
-      variant="outline"
+      variant="quiet"
       (activate)="toggleDrawer.emit()"
     />
     <app-icon-button icon="plus" label="محادثة جديدة" variant="primary" (activate)="newChat.emit()" />

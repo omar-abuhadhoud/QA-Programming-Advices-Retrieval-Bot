@@ -6,7 +6,7 @@ GET  /chat/sessions/{session_id}/turns    a page of the session's turns, newest 
 POST /chat                                the user's message in, the answer from the retrieved records out;
                                           the turn is saved in its session (a new one when none is given).
 
-Every endpoint needs the login token: `Authorization: Bearer <token>` (POST /auth/login).
+No login: every request acts as AUTH_DEFAULT_USERNAME.
 """
 
 import logging
@@ -84,6 +84,9 @@ def chat(payload: ChatRequest, user: User = Depends(current_user), db: Session =
         session = chat_repo.create_session(db, user.id)
     else:
         session = _session_or_404(db, user, payload.session_id)
+    # Newest first from the repository; the model reads them oldest first.
+    earlier = chat_repo.list_turns_before(db, session.id, before_id=None, limit=settings.chat_history_turns)
+    history = [(turn.question, turn.answer) for turn in reversed(earlier)]
     started_at = time.perf_counter()
     try:
         reply = reply_to_message(
@@ -94,6 +97,7 @@ def chat(payload: ChatRequest, user: User = Depends(current_user), db: Session =
             top_k=settings.chat_top_k,
             max_tokens=settings.chat_max_tokens,
             reasoning_effort=payload.config.reasoning_effort,
+            history=history,
         )
     except RuntimeError as exc:
         logger.exception("event=chat_failed message=%r", payload.message)
@@ -101,10 +105,10 @@ def chat(payload: ChatRequest, user: User = Depends(current_user), db: Session =
     chat_repo.add_turn(db, session, payload.message, reply.answer)
     db.commit()
     logger.info(
-        "event=chat_answered session_id=%s sources=%s used_model=%s reasoning_effort=%s elapsed_ms=%.2f",
+        "event=chat_answered session_id=%s history_turns=%s sources=%s reasoning_effort=%s elapsed_ms=%.2f",
         session.id,
+        len(history),
         len(reply.sources),
-        reply.used_model,
         payload.config.reasoning_effort or settings.llm_reasoning_effort or None,
         (time.perf_counter() - started_at) * 1000,
     )
@@ -117,6 +121,7 @@ def chat(payload: ChatRequest, user: User = Depends(current_user), db: Session =
                 question=item.interval.question_original,
                 video_title=item.interval.video.title,
                 url=moment_link(item.interval),
+                start_seconds=item.interval.start_seconds,
                 semantic_score=item.semantic_score,
             )
             for item in reply.sources

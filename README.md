@@ -115,32 +115,29 @@ Importing an existing video returns `409`. Use `PUT` on the same endpoint with t
 
 ### 4. Ask a question
 
-Sign in with `POST /auth/login` (`username`, `password`) to get a token, then send it as `Authorization: Bearer <token>` on every call:
+There is no login yet: every call acts as the user named by `AUTH_DEFAULT_USERNAME`.
 
 ```powershell
-$login = Invoke-RestMethod -Method Post -Uri "http://localhost:8000/auth/login" -ContentType "application/json" -Body (@{ username = "USER"; password = "PASSWORD" } | ConvertTo-Json)
-$headers = @{ Authorization = "Bearer $($login.token)" }
-Invoke-RestMethod -Method Post -Uri "http://localhost:8000/chat" -Headers $headers -ContentType "application/json" -Body (@{ message = "How should I start learning programming?" } | ConvertTo-Json)
+Invoke-RestMethod -Method Post -Uri "http://localhost:8000/chat" -ContentType "application/json" -Body (@{ message = "How should I start learning programming?" } | ConvertTo-Json)
 ```
 
-The response contains `session_id`, the written `answer`, and its `sources` (each with a timestamped URL). Tokens do not expire yet.
+The response contains `session_id`, the written `answer`, and its `sources` (each with a timestamped URL).
 
 ## API reference
 
 | Method | Endpoint | Purpose | Authentication |
 | --- | --- | --- | --- |
 | `GET` | `/health` | Service health and current time | None |
-| `POST` | `/auth/login` | Get a token | None |
-| `POST` | `/chat` | Ask; starts a session when `session_id` is omitted | Bearer token |
-| `GET`/`POST` | `/chat/sessions` | List or create chat sessions | Bearer token |
-| `GET` | `/chat/sessions/{id}/turns` | A session's turns, newest page first | Bearer token |
-| `GET`/`POST` | `/admin/ingestion/videos` | List or import/sync a video | Bearer token |
-| `POST` | `/admin/videos/transcription`, `/refinement`, `/embeddings` | Start a background job | Bearer token |
-| `GET` | `/admin/videos/{youtube_video_id}` | A video's progress | Bearer token |
+| `POST` | `/chat` | Ask; starts a session when `session_id` is omitted | None |
+| `GET`/`POST` | `/chat/sessions` | List or create chat sessions | None |
+| `GET` | `/chat/sessions/{id}/turns` | A session's turns, newest page first | None |
+| `GET`/`POST` | `/admin/ingestion/videos` | List or import/sync a video | None |
+| `POST` | `/admin/videos/transcription`, `/refinement`, `/embeddings` | Start a background job | None |
+| `GET` | `/admin/videos/{youtube_video_id}` | A video's progress | None |
 
 See `/docs` on the running API for request and response schemas.
 
-**Deployment note:** Tokens never expire and every signed-in user can call the admin endpoints. Compose publishes the API and database ports; restrict them before exposing the service publicly.
+**Deployment note:** There is no login, so anyone who can reach the API can call every endpoint, admin included. Compose publishes the API and database ports; restrict them before exposing the service publicly.
 
 ## Local development
 
@@ -182,6 +179,7 @@ See [.env.example](.env.example) for the example configuration and [backend/core
 | `RERANKER_MODEL_NAME` | `Qwen/Qwen3-Reranker-0.6B` | Model used to score candidates. |
 | `RERANKER_CANDIDATE_LIMIT` | `30` | Number of semantic candidates sent for reranking. |
 | `RERANKER_SCORE_THRESHOLD` | `0.2` | Minimum accepted reranker score. |
+| `SEMANTIC_SCORE_THRESHOLD` | `0.5` | With `RERANKER_PROVIDER=none`: minimum cosine similarity a record needs to be used. |
 | `LOG_LEVEL` | `INFO` | Global logging level; subsystem overrides are available. |
 
 

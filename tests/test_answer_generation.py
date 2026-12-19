@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from backend.business.answer_generation import NO_RECORDS_MESSAGE, ChatMessage, build_messages, generate_answer
+from backend.business.answer_generation import ChatMessage, build_messages, generate_answer
 from backend.data_access.models import QuestionInterval, Video
 from backend.integrations.llm.openai_compatible import OpenAICompatibleModel
 
@@ -33,7 +33,7 @@ def test_answer_is_written_from_the_retrieved_records_only():
 
     answer = generate_answer("ما رأيك بالماجستير المهني؟", records, model)
 
-    assert answer.text == "الماجستير المهني أفضل." and answer.used_model
+    assert answer.text == "الماجستير المهني أفضل."
     system, user = model.calls[0]
     assert system.role == "system" and "Dr. Mohammad Abu-Hadhoud" in system.content
     assert "هل الماجستير المهني مفيد؟" in user.content
@@ -44,13 +44,13 @@ def test_answer_is_written_from_the_retrieved_records_only():
     assert user.content.endswith("ما رأيك بالماجستير المهني؟")
 
 
-def test_no_usable_records_means_no_model_call():
+def test_the_model_is_called_even_with_no_usable_records():
     model = FakeModel()
 
-    answer = generate_answer("question", [_record("q", None, 1)], model)
+    generate_answer("question", [_record("q", None, 1)], model)
 
-    assert answer.text == NO_RECORDS_MESSAGE and not answer.used_model
-    assert model.calls == []
+    user = model.calls[0][-1]
+    assert "Excerpts:\n\n(none)" in user.content and user.content.endswith("question")
 
 
 def test_empty_reply_is_an_error():
@@ -87,3 +87,15 @@ def test_openai_compatible_adapter_raises_on_provider_errors():
 
     with pytest.raises(RuntimeError, match="Language model request failed"):
         model.complete([ChatMessage("user", "q")])
+
+
+def test_earlier_turns_come_before_the_new_question_as_plain_messages():
+    messages = build_messages("why?", [_record("q", "a", 1)], [("first q", "first a"), ("second q", "second a")])
+
+    assert [(m.role, m.content) for m in messages[1:-1]] == [
+        ("user", "first q"),
+        ("assistant", "first a"),
+        ("user", "second q"),
+        ("assistant", "second a"),
+    ]
+    assert messages[0].role == "system" and messages[-1].role == "user" and "why?" in messages[-1].content

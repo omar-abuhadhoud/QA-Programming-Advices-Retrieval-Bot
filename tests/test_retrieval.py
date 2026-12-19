@@ -1,5 +1,5 @@
-from app.services import retrieval
-from app.services.reranker import RerankScore
+from backend.business import retrieval
+from backend.business.reranker import RerankScore
 
 
 def test_embedding_search_uses_only_vector_candidates_and_logs_top_raw_rerank_score(
@@ -44,7 +44,7 @@ def test_embedding_search_uses_only_vector_candidates_and_logs_top_raw_rerank_sc
     monkeypatch.setattr(retrieval, "get_reranker_service", lambda: FakeReranker())
     db = FakeDb()
 
-    with caplog.at_level("INFO", logger="app.services.retrieval"):
+    with caplog.at_level("INFO", logger="backend.business.retrieval"):
         ranked = retrieval.embedding_search(db, "dependency injection", [0.1, 0.2], 3)
 
     assert ranked == []
@@ -97,7 +97,7 @@ def test_embedding_search_logs_each_accepted_result_score(monkeypatch, caplog) -
     monkeypatch.setattr(retrieval.settings, "reranker_score_threshold", 0.5)
     monkeypatch.setattr(retrieval, "get_reranker_service", lambda: FakeReranker())
 
-    with caplog.at_level("INFO", logger="app.services.retrieval"):
+    with caplog.at_level("INFO", logger="backend.business.retrieval"):
         ranked = retrieval.embedding_search(FakeDb(), "dependency injection", [0.1, 0.2], 3)
 
     assert [item.reranker_score for item in ranked] == [0.7, 0.6]

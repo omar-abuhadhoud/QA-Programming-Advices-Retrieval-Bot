@@ -1,0 +1,68 @@
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+
+class UserIdentity(BaseModel):
+    source: str = Field(min_length=1, max_length=32)
+    external_user_id: str = Field(min_length=1, max_length=128)
+    telegram_chat_id: str | None = None
+    username: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    language_code: str | None = None
+
+
+class AskQuestionRequest(BaseModel):
+    # Optional: who is asking, used for logs only (the Telegram bot sends it).
+    user: UserIdentity | None = None
+    question: str = Field(min_length=1)
+    limit: int = Field(default=3, ge=1, le=10)
+
+
+class RetrievalResultResponse(BaseModel):
+    result_id: int
+    interval_id: int
+    rank: int
+    question: str
+    video_title: str
+    youtube_video_id: str
+    start_seconds: int
+    end_seconds: int | None
+    url: str
+
+
+class AskQuestionResponse(BaseModel):
+    results: list[RetrievalResultResponse]
+    message: str | None = None
+
+
+class IngestVideoRequest(BaseModel):
+    video_url: str = Field(min_length=1)
+
+
+class IngestedVideoResponse(BaseModel):
+    youtube_video_id: str
+    url: str
+    title: str
+    intervals_imported: int
+    intervals_updated: int = 0
+    intervals_removed: int = 0
+    intervals_unchanged: int = 0
+
+
+class IngestVideoResponse(BaseModel):
+    video: IngestedVideoResponse
+
+
+class AdminVideoResponse(BaseModel):
+    id: int
+    youtube_video_id: str
+    url: str
+    title: str
+    ingested_at: datetime
+
+
+class HealthResponse(BaseModel):
+    status: str
+    time: datetime

@@ -22,8 +22,8 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["app*"]
-exclude = ["alembic*"]
+include = ["backend*"]
+exclude = ["backend.data_access.migrations*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from app.services.llm_classifier import LLMClassifier
+from backend.business.llm_classifier import LLMClassifier
 
 
 class FakeResponse:

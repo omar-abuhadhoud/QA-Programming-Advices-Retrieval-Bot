@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from app.services.reranker import RerankerService
+from backend.business.reranker import RerankerService
 
 
 class FakeResponse:

@@ -171,7 +171,7 @@ Create a Python environment, install dependencies, apply migrations, and run the
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m alembic upgrade head
-.\.venv\Scripts\python.exe -m uvicorn app.api:app --reload
+.\.venv\Scripts\python.exe -m uvicorn backend.api.main:app --reload
 ```
 
 The database and TEI URLs in `.env.example` point to the locally published Docker ports. Compose overrides them for container-to-container connections.
@@ -179,7 +179,7 @@ The database and TEI URLs in `.env.example` point to the locally published Docke
 Run the Telegram adapter in another terminal:
 
 ```powershell
-.\.venv\Scripts\python.exe -m app.telegram_bot
+.\.venv\Scripts\python.exe -m backend.telegram_bot
 ```
 
 For the admin UI, use a Node.js version compatible with the Angular dependencies in [frontend/package.json](frontend/package.json), then run:
@@ -194,7 +194,7 @@ The development UI runs at `http://localhost:4200` and proxies `/api` requests t
 
 ## Configuration
 
-See [.env.example](.env.example) for the example configuration and [app/core/config.py](app/core/config.py) for application defaults.
+See [.env.example](.env.example) for the example configuration and [backend/core/config.py](backend/core/config.py) for application defaults.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -252,14 +252,15 @@ If ingestion imports zero questions, check that the description contains timesta
 ## Repository layout
 
 ```text
-app/
-  api.py                    FastAPI routes and startup checks
+backend/
+  api/                      FastAPI layer: app setup, routers, dependencies, request/response schemas
+  business/                 Business logic: questions, retrieval, reranking, embeddings, ingestion
+  data_access/              Data access: models, session, repositories (all SQL), Alembic migrations
+  core/                     Configuration, logging, password hashing, embedding contract
+  integrations/             Adapters for external services (transcription), chosen in settings
   telegram_bot.py           Telegram polling and result formatting
-  core/                     Configuration, logging, embedding contract
-  db/                       Database models and sessions
-  services/                 Ingestion, text processing, embeddings, retrieval, reranking
   cli/                      Embedding reindex and evaluation commands
-alembic/                    Database migrations
+angular-interface/          Angular chat interface for users (demo data, not connected yet)
 frontend/                   Angular administration interface
 tests/                      Python unit and integration tests
 docs/embedding-contract.md  Model compatibility and runtime details

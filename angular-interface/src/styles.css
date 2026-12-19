@@ -1,0 +1,97 @@
+/* Design tokens: every colour, radius and font lives here.
+   Dark is the default; [data-theme='light'] on <html> switches the palette. */
+:root {
+  --font-body: 'IBM Plex Sans Arabic', Tahoma, sans-serif;
+  --font-display: 'Noto Kufi Arabic', Tahoma, sans-serif;
+
+  --radius-sm: 14px;
+  --radius-md: 20px;
+  --radius-lg: 28px;
+  --radius-pill: 999px;
+
+  --bg: #111a2b;
+  --surface: #18233a;
+  --surface-raised: #202c45;
+  --border: #2a3753;
+  --border-strong: #3a4866;
+  --text: #e9eef6;
+  --text-muted: #a3aec2;
+  --accent: #f2b544;
+  --accent-text: #f2b544;
+  --on-accent: #1a1405;
+  --focus: #ffd27a;
+  --danger-text: #ffb4a6;
+
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  --bg: #f3f5f9;
+  --surface: #ffffff;
+  --surface-raised: #eef1f6;
+  --border: #dde2eb;
+  --border-strong: #c6cedb;
+  --text: #111a2b;
+  --text-muted: #4f5b70;
+  --accent: #f2b544;
+  --accent-text: #8a5a00;
+  --on-accent: #1a1405;
+  --focus: #b77b00;
+  --danger-text: #a3261a;
+
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

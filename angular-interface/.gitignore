@@ -1,0 +1,12 @@
+# Angular and npm output
+node_modules/
+dist/
+.angular/
+.npm-cache/
+npm-debug.log
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

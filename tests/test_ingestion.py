@@ -1,6 +1,6 @@
 import logging
 
-from app.services.ingestion import IngestedVideo, _log_ingestion_summary
+from backend.business.ingestion import IngestedVideo, _log_ingestion_summary
 
 
 def test_ingestion_summary_logs_embedding_cost(caplog) -> None:
@@ -16,7 +16,7 @@ def test_ingestion_summary_logs_embedding_cost(caplog) -> None:
         embedding_cost=0.0001,
     )
 
-    with caplog.at_level(logging.INFO, logger="app.services.ingestion"):
+    with caplog.at_level(logging.INFO, logger="backend.business.ingestion"):
         _log_ingestion_summary("ingest", ingested)
 
     message = caplog.records[0].getMessage()

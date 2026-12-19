@@ -4,8 +4,8 @@ from dataclasses import replace
 import httpx
 import pytest
 
-from app.core.embedding_contract import EMBEDDING_CONTRACT
-from app.services.embeddings import EmbeddingService
+from backend.core.embedding_contract import EMBEDDING_CONTRACT
+from backend.business.embeddings import EmbeddingService
 
 
 class FakeClient:

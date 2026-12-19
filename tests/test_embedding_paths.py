@@ -1,5 +1,5 @@
-from app.core.embedding_contract import EMBEDDING_CONTRACT
-from app.services import ingestion, retrieval
+from backend.core.embedding_contract import EMBEDDING_CONTRACT
+from backend.business import ingestion, retrieval
 
 
 class RecordingEmbeddingService:

@@ -1,7 +1,7 @@
 import logging
 from pathlib import Path
 
-from app.core import logging as app_logging
+from backend.core import logging as app_logging
 
 
 def test_configure_logging_does_not_duplicate_handlers(monkeypatch, tmp_path: Path) -> None:
@@ -76,7 +76,7 @@ def test_configure_logging_suppresses_watchfiles_logs(monkeypatch, tmp_path: Pat
     try:
         app_logging.configure_logging()
         logging.getLogger("watchfiles.main").info("1 change detected")
-        logging.getLogger("app.test").info("event=kept")
+        logging.getLogger("backend.test").info("event=kept")
         app_logging.flush_logging()
 
         log_text = backend_log.read_text(encoding="utf-8")

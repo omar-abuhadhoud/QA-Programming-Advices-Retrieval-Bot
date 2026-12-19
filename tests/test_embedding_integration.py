@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from app.services.embeddings import get_embedding_service
+from backend.business.embeddings import get_embedding_service
 
 
 pytestmark = pytest.mark.skipif(

@@ -1,4 +1,4 @@
-from app.services.text import (
+from backend.business.text import (
     extract_meaningful_tokens,
     normalize_text,
     parse_description_intervals,
